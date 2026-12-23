@@ -10,6 +10,8 @@ diet, allergies, budget and the restaurant's real menu.
 > 21 Dec skeleton (only `/health`): wiring the routers into the running app, the MCP server,
 > the Genie agent and the test suite are not on `main` yet.
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the layers, data model and trade-offs.
+
 ## Features and status
 
 | Requirement | Status | Notes |
@@ -198,17 +200,17 @@ includes `token`, `user_id` and the resolved `profile`.
 
 ## AI usage log
 
-| Date | Tool | What I used it for | What I decided / did |
-|---|---|---|---|
-| 21 Dec | Claude | Understood the brief, scoring and overall architecture | Chose FastAPI, Supabase Postgres, LangGraph and Gemini; planned the schedule |
-| 21 Dec | Claude | Analysed the dataset (allergens, diet types, closed restaurants, injected descriptions, duplicate dish names) | Treated `is_open` as the source of truth; planned a test for each injection type |
-| 21 Dec | Claude | Discussed guardrail design | Accepted safety rules in the service layer, the acknowledgement step at `preview_order`, "nuts" meaning peanut and tree nut, and the ETA formula |
-| 21 Dec | Claude | Debugged git and environment issues (`.venv` staged by mistake, OneDrive lock, IDE interpreter, SQLAlchemy driver default) | Fixed `.gitignore`; switched to the psycopg 3 driver |
-| 21 Dec | Claude | Reviewed my `config.py`, `db.py` and first models | Wrote them myself and fixed the issues found |
-| 23 Dec | Qoder | Built data models, seeding with injection stripping, allergen canonicalisation and the guardrail/service layer | Kept all rules in `app/services/` so every surface shares them; stored confirmation snapshots with a cart fingerprint; category errors with stable codes |
-| 23 Dec | Qoder | Implemented the order status lifecycle and simulator service and the preference memory service | Computed status from `placed_at` (no cron, restart-safe); background tick + in-process event bus; "usual order" and time-of-day chips from order history |
-| 23 Dec | Qoder | Wrote the REST routers: auth/profile, catalog, cart, orders with SSE tracking, eval tokens | Thin routers over the service layer; bearer auth via one dependency; errors as `{"error": {code, message}}` |
-| 24 Dec | Qoder | Trimmed 23 Dec to its first four backend commits and kept README/ARCHITECTURE limited to what is on `main` | Docs updated with every landing commit; no roadmap in the README |
+| Date | What I used it for | What I decided / did |
+|---|---|---|
+| 21 Dec | Understood the brief, scoring and overall architecture | Chose FastAPI, Supabase Postgres, LangGraph and Gemini; planned the schedule |
+| 21 Dec | Analysed the dataset (allergens, diet types, closed restaurants, injected descriptions, duplicate dish names) | Treated `is_open` as the source of truth; planned a test for each injection type |
+| 21 Dec | Discussed guardrail design | Accepted safety rules in the service layer, the acknowledgement step at `preview_order`, "nuts" meaning peanut and tree nut, and the ETA formula |
+| 21 Dec | Debugged git and environment issues (`.venv` staged by mistake, OneDrive lock, IDE interpreter, SQLAlchemy driver default) | Fixed `.gitignore`; switched to the psycopg 3 driver |
+| 21 Dec | Reviewed my `config.py`, `db.py` and first models | Wrote them myself and fixed the issues found |
+| 23 Dec | Built data models, seeding with injection stripping, allergen canonicalisation and the guardrail/service layer | Kept all rules in `app/services/` so every surface shares them; stored confirmation snapshots with a cart fingerprint; category errors with stable codes |
+| 23 Dec | Implemented the order status lifecycle and simulator service and the preference memory service | Computed status from `placed_at` (no cron, restart-safe); background tick + in-process event bus; "usual order" and time-of-day chips from order history |
+| 23 Dec | Wrote the REST routers: auth/profile, catalog, cart, orders with SSE tracking, eval tokens | Thin routers over the service layer; bearer auth via one dependency; errors as `{"error": {code, message}}` |
+| 24 Dec | Trimmed 23 Dec to its first four backend commits and kept README/ARCHITECTURE limited to what is on `main` | Docs updated with every landing commit; no roadmap in the README |
 
 ## Known limitations
 
