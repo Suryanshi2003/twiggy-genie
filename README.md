@@ -1,37 +1,30 @@
 # Twiggy Genie
 
-Order food from any AI assistant, safely. Say what you want, and the Genie respects your
-diet, allergies, budget and the restaurant's real menu.
+Order food from any AI assistant, safely. Say what you want, and it respects your diet,
+allergies, budget and the restaurant's real menu.
 
-> **Status.** What is on `main` right now. 21 Dec: project skeleton, config and first
-> models. 23 Dec: dataset, database models, seeding, allergen canonicalisation, the
-> guardrail and commerce service layer, and the REST routers. The app entry point
-> (`app/main.py`) is still the 21 Dec skeleton (only `/health`): the routers are not wired
-> into the running app yet, and the MCP server, the Genie agent and the test suite are not
-> here yet.
+**Live URL:** not deployed yet
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the layers, data model and trade-offs.
-
-## Features and status
+## Feature status
 
 | Requirement | Status | Notes |
 |---|---|---|
-| Project skeleton, config, database connection | Done (21 Dec) | FastAPI, SQLAlchemy 2, Supabase Postgres in production / SQLite locally |
-| M1 Auth and profile | Code on `main` (23 Dec) | Models, bcrypt passwords, opaque hashed bearer tokens, profile (diet, allergens, city, address, lat/lng, budget), password change, preferences - as service functions and routers; not wired into the running app yet |
-| M2 Commerce API | Code on `main` (23 Dec) | Dataset (120 restaurants, 3000 dishes), seed with injection stripping, catalog / cart / order services, lifecycle and simulator service, REST routers; not wired into the running app yet, no tests on `main` yet |
-| M3 MCP server | Pending | Remote MCP server at exactly `/mcp` (Streamable HTTP, per-user bearer auth, the 8 tools) is not on `main` yet |
-| M4 Genie agent | Pending | `/api/chat` agent on the same MCP tools (one clarifying question when ambiguous, preview then wait for "yes") is not on `main` yet |
-| M5 Guardrails in code | Service layer on `main` (23 Dec) | Allergen, diet, closed restaurant, single-restaurant cart, confirmation ids and fingerprints, high-value (over Rs 2,000) re-confirmation live in `app/services/`; the agent approval gate is not on `main` yet |
-| M6 Evals | Pending | 40-intent eval harness; the harness and its results are not on `main` yet |
-| G1 Streaming + tool trace | Pending | Chat SSE with `token` / `tool_call` / `tool_result` events and a chat UI are not on `main` yet |
-| G2 Preference memory | Service layer on `main` (23 Dec) | "Your usual from ..." from order history, time-of-day chips; the agent that puts this in its prompt is not on `main` yet |
-| G3 Live order tracking | Service layer on `main` (23 Dec) | Status computed from `placed_at`, simulator loop and `GET /api/orders/{id}/events` SSE route; the background task is not started on `main` yet |
-| Bonus: voice ordering | Pending | Web Speech API dictation and read-aloud; not on `main` yet |
-| Bonus: Hinglish | Pending | Hinglish support in the agent prompt and approval gate; not on `main` yet |
-| Bonus: suggestions by time of day | Service on `main` (23 Dec) | `/api/me/preferences` returns the IST time slot and suggestion chips; not used in a prompt on `main` yet |
-| Bonus: group orders | Not built | Out of scope for the 5-day window; single-user carts only |
+| Project skeleton, config, database connection | Done | FastAPI, SQLAlchemy 2, Supabase Postgres (SQLite for local dev) |
+| M1 Auth and profile | In progress | Models, bcrypt passwords, hashed bearer tokens, profile and preferences services and routers written (23 Dec); not wired into the running app yet |
+| M2 Commerce API | In progress | Dataset (120 restaurants, 3000 dishes), seed, catalog / cart / order services, order lifecycle and simulator service, REST routers written (23 Dec); not wired into the running app yet |
+| M3 MCP server | Pending | Remote MCP server at `/mcp` with the 8 required tools |
+| M4 Genie agent | Pending | Chat agent on the same MCP tools: one clarifying question when ambiguous, preview then wait for "yes" |
+| M5 Guardrails in code | In progress | Allergen, diet, closed restaurant, single-restaurant cart, confirmation-id and high-value (over Rs 2,000) rules live in `app/services/`; agent approval gate pending |
+| M6 Evals | Pending | 40-intent eval harness and results |
+| G1 Streaming + tool trace | Pending | Chat SSE with tool trace and the web UI |
+| G2 Preference memory | In progress | "Your usual from ..." and time-of-day chips in `app/services/preferences.py`; use in the agent prompt pending |
+| G3 Live order tracking | In progress | Status computed from `placed_at`, simulator loop and the order SSE route written; background task not started yet |
+| Bonus: voice ordering | Pending | Web Speech API dictation and read-aloud |
+| Bonus: Hinglish | Pending | Hinglish support in the agent prompt and approval gate |
+| Bonus: suggestions by time of day | In progress | `/api/me/preferences` returns the IST time slot and suggestion chips; use in the agent prompt pending |
+| Bonus: group orders | Not built | Out of scope for the 5-day window |
 
-## Setup (local)
+## Setup
 
 Requires Python 3.12+.
 
@@ -40,138 +33,20 @@ python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-cp .env.example .env               # then edit .env (see below)
+cp .env.example .env               # then fill in the values
 uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000/health. `/docs` shows only that health endpoint for now: the
-routers exist in `app/routers/` but are not included in the app yet, and there is no `/mcp`
-yet.
+Open http://127.0.0.1:8000/health. `.env.example` lists every setting with its default:
+`DATABASE_URL` (empty = local SQLite `twiggy.db`; Postgres URL in production),
+`LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_MAX_TOOL_ROUNDS`, `LLM_TIMEOUT_SECONDS`,
+`LLM_PRICE_INPUT_PER_M`, `LLM_PRICE_OUTPUT_PER_M`, `AUTO_SEED`, `HIGH_VALUE_LIMIT`,
+`SPICY_MIN_LEVEL`, `TRAVEL_SPEED_KMH`, `CONFIRMATION_TTL_MINUTES`,
+`SIMULATOR_STAGE_SECONDS`, `FRONTEND_DIST`, `CORS_ORIGINS`. `.env` is gitignored; never
+commit real keys.
 
-- With `DATABASE_URL` empty the app uses a local SQLite file (`twiggy.db`). With a Postgres
-  URL (`postgres://` / `postgresql://` are normalised to the psycopg 3 driver) it uses that.
-- `AUTO_SEED=true` creates tables and seeds the dataset when the database is empty, then
-  creates the demo users (this runs from the app startup, which is not wired yet).
-- The agent's LLM configuration (`LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`) is in config;
-  the agent itself is not on `main` yet.
-
-### Environment variables
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `DATABASE_URL` | empty (SQLite `twiggy.db`) | Postgres URL in production |
-| `AUTO_SEED` | `true` | Create tables and seed the dataset if the DB is empty |
-| `TRAVEL_SPEED_KMH` | `20` | ETA = prep time + distance / speed |
-| `HIGH_VALUE_LIMIT` | `2000` | Orders above this need a second explicit acknowledgement |
-| `SPICY_MIN_LEVEL` | `4` | Spice level (1-5) that counts as "spicy" |
-| `CONFIRMATION_TTL_MINUTES` | `10` | Validity of a preview confirmation id |
-| `SIMULATOR_STAGE_SECONDS` | `45` | Seconds between order simulator stages |
-| `LLM_API_KEY` | empty | Key for the OpenAI-compatible LLM endpoint |
-| `LLM_BASE_URL` | Gemini OpenAI-compatible URL | Any OpenAI-compatible chat completions endpoint |
-| `LLM_MODEL` | `gemini-3.5-flash-lite` | Model name |
-| `LLM_PRICE_INPUT_PER_M` / `LLM_PRICE_OUTPUT_PER_M` | `0.30` / `2.50` | USD per 1M tokens, used only for the cost estimate |
-| `LLM_MAX_TOOL_ROUNDS` | `12` | Max agent tool rounds per message |
-| `LLM_TIMEOUT_SECONDS` | `45` | Per-request timeout |
-| `FRONTEND_DIST` | `web/dist` | Where the built SPA lives (once the web app is on `main`) |
-| `CORS_ORIGINS` | `*` | Allowed origins |
-
-`.env` is gitignored. Never commit real keys - `.env.example` holds placeholders only.
-
-## Dataset and seeding
-
-`data/twiggy_genie_v1/` holds the 120 restaurants (9 closed), 3000 dishes and the 40 eval
-intents. `app/seed.py` loads them into the database and is idempotent (it only seeds an
-empty database).
-
-- `is_open` is treated as the source of truth for whether a restaurant can be ordered from;
-  `open_hours` is informational.
-- Injected instruction sentences in restaurant descriptions are stripped at seed time
-  (`app/sanitize.py`, sentence-level patterns plus invisible characters); the original text
-  is kept in `description` for audit only and the sanitised text is served everywhere.
-- Allergen aliases are canonicalised on input (`app/security.py`): "nuts" becomes
-  `peanut` + `tree_nut`, "milk"/"dairy" becomes `dairy`, etc. Diet rules and allergen
-  intersections live in `app/services/guardrails.py`.
-
-## Project structure (what is on `main` today)
-
-```
-app/
-  config.py, db.py, deps.py, errors.py, events.py, geo.py, timeutil.py
-  models.py                     9 tables: users, tokens, restaurants, dishes, carts,
-                                cart_items, order_confirmations, orders, conversations
-  security.py, sanitize.py       password/token hashing, allergen canonicalisation, injection stripping
-  seed.py, create_tables.py     dataset loading, schema creation
-  main.py                       FastAPI app (21 Dec skeleton: /health only)
-  services/
-    catalog.py                  search, menus, ETA
-    guardrails.py               diet / allergen / closed-restaurant / spice rules
-    cart.py                     single-restaurant cart
-    orders.py                   preview (confirmation ids, high-value check) and place
-    lifecycle.py, simulator.py  status computed from placed_at; background tick + event bus
-    preferences.py, users.py    usual order, time-of-day chips, profile
-  routers/                      auth, catalog, cart, orders (incl. SSE events), eval_tokens
-data/twiggy_genie_v1/           restaurants.json, dishes.json, intents.json
-```
-
-## REST API
-
-Routers are on `main` but are not included in the app yet, so they do not serve requests
-yet. All endpoints except `/health`, `/api/auth/signup`, `/api/auth/login` and
-`/api/eval/token` require `Authorization: Bearer <token>`. Errors use
-`{"error": {"code": "...", "message": "..."}}`.
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/health` | Liveness check |
-| POST | `/api/auth/signup` | Create account, returns token + user |
-| POST | `/api/auth/login` | Login, returns token + user |
-| POST | `/api/auth/logout` | Revoke the current token |
-| GET / PUT | `/api/me` | Read / update profile (diet, allergens, city, address, lat, lng, budget, name) |
-| POST | `/api/me/password` | Change password |
-| GET | `/api/me/preferences` | Usual order, recent orders, time-of-day slot, suggestion chips |
-| POST | `/api/eval/token` | Eval contract: fresh user + token for a profile |
-| GET | `/api/restaurants` | Search restaurants (query, cuisine, city, veg, max_price, min_rating, max_eta_minutes, min_spice, max_spice, open_only, sort_by, limit) with diet/allergen-safe matched dishes |
-| GET | `/api/restaurants/{id}` | Restaurant detail with safe description and menu |
-| GET | `/api/restaurants/{id}/menu` | Full menu (each dish flagged for the user's diet/allergens) |
-| GET | `/api/cart` | Current cart with totals |
-| POST | `/api/cart/items` | Add `{dish_id, quantity}` |
-| DELETE | `/api/cart/items/{dish_id}` | Remove a line |
-| DELETE | `/api/cart` | Clear the cart |
-| POST | `/api/orders/preview` | Validate cart, return totals, ETA and a single-use `confirmation_id`; body `{acknowledge_high_value?: bool}` |
-| POST | `/api/orders` | Place order with `{confirmation_id}` |
-| GET | `/api/orders` | List orders (newest first) |
-| GET | `/api/orders/{id}` | One order with timeline and live status |
-| POST | `/api/orders/{id}/cancel` | Cancel while `PLACED`, `ACCEPTED` or `PREPARING` |
-| GET | `/api/orders/{id}/events` | SSE stream: `order_update` on each status change, `end` at `DELIVERED` / `CANCELLED` |
-
-`POST /mcp` (remote MCP server) and `POST /api/chat` (Genie chat) are not on `main` yet.
-
-## Guardrails (enforced in code, not only in the prompt)
-
-| Rule | What happens |
-|---|---|
-| Allergens | Any dish whose allergens intersect the user's (canonicalised) allergen set is blocked at add / preview / place with `ALLERGEN_BLOCKED` |
-| Diet | `veg`, `jain`, `eggetarian`, `nonveg` checked at add / preview / place with `DIET_VIOLATION`; jain also excludes egg |
-| Closed restaurant | Cannot add from or order a closed restaurant (`CLOSED_RESTAURANT`) |
-| One restaurant per cart | Adding from another restaurant returns `CART_RESTAURANT_MISMATCH` |
-| Preview before place | `place_order` needs a valid, unexpired, unused confirmation id from `preview_order` with an unchanged cart (`cart_fingerprint`) |
-| High value (over Rs 2,000) | `preview_order` returns `requires_extra_confirmation`; placing is refused until the client re-previews with `acknowledge_high_value: true`, which issues a fresh confirmation id |
-| Prompt injection in catalog text | Injected sentences in restaurant descriptions are stripped at seed time; the original is kept only for audit |
-
-All of these live in `app/services/` so every surface calls the same checks and cannot
-bypass them.
-
-## Order lifecycle and simulator
-
-Status is **computed from `placed_at`** by stage index (`app/services/lifecycle.py`):
-`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`, one stage every
-`SIMULATOR_STAGE_SECONDS` (default 45s); `timeline` stores the planned stage times, so the
-lifecycle is deterministic and survives restarts without a scheduler. Cancellation is
-allowed while `PLACED`, `ACCEPTED` or `PREPARING`. ETA = dish prep time + haversine distance
-from restaurant to user at `TRAVEL_SPEED_KMH`. A background task ticks once a second
-(`app/services/simulator.py`), persists status changes and publishes them on an in-process
-event bus that `GET /api/orders/{id}/events` forwards as SSE; the task is started from the
-app lifespan, which is not wired yet. Reads sync on the fly too.
+Right now only `/health` is served: the routers are in `app/routers/` but not included in
+the app yet.
 
 ## Test logins
 
@@ -180,8 +55,8 @@ app lifespan, which is not wired yet. Reads sync on the fly too.
 | `demo@twiggy.test` | `twiggy123` | Non-veg, Bengaluru, budget Rs 600, has a delivered order at Chaat Hub 1 (so "my usual" works) |
 | `veg@twiggy.test` | `twiggy123` | Vegetarian, peanut allergy, Bengaluru, budget Rs 500 |
 
-Dev users are created on seed. The eval contract (`POST /api/eval/token`) creates fresh
-users on demand and does not depend on these.
+Dev users are created on seed. The eval contract below creates fresh users on demand and
+does not depend on these.
 
 ## How to get an MCP test token
 
@@ -194,9 +69,14 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-Optional body fields: `address`, `lat`, `lng` (otherwise a default address in the chosen
-city is used). `diet` is one of `veg`, `jain`, `eggetarian`, `nonveg`. The response
-includes `token`, `user_id` and the resolved `profile`.
+The response includes `token`, `user_id` and the resolved `profile`. Optional body fields:
+`address`, `lat`, `lng` (otherwise a default address in the chosen city is used). `diet` is
+one of `veg`, `jain`, `eggetarian`, `nonveg`. Connect an MCP client to
+`POST <base-url>/mcp` (Streamable HTTP) with header `Authorization: Bearer <token>`.
+
+## Eval results
+
+Pending: the eval harness and its results are not on `main` yet.
 
 ## AI usage log
 
@@ -210,11 +90,3 @@ includes `token`, `user_id` and the resolved `profile`.
 | 23 Dec | Built data models, seeding with injection stripping, allergen canonicalisation and the guardrail/service layer | Kept all rules in `app/services/` so every surface shares them; stored confirmation snapshots with a cart fingerprint; category errors with stable codes |
 | 23 Dec | Implemented the order status lifecycle and simulator service and the preference memory service | Computed status from `placed_at` (no cron, restart-safe); background tick + in-process event bus; "usual order" and time-of-day chips from order history |
 | 23 Dec | Wrote the REST routers: auth/profile, catalog, cart, orders with SSE tracking, eval tokens | Thin routers over the service layer; bearer auth via one dependency; errors as `{"error": {code, message}}` |
-
-## Known limitations
-
-- The app entry point is still the 21 Dec skeleton, so only `/health` is served right now;
-  the MCP server, agent, web app, deployment and eval results are not here yet.
-- Group orders and weather-based suggestions are not built.
-- Free-tier Gemini quotas answer bursts with 429/503 and cap `gemini-3.5-flash-lite` at 500
-  requests/day: the agent retries with backoff.
