@@ -3,12 +3,12 @@
 Order food from any AI assistant, safely. Say what you want, and the Genie respects your
 diet, allergies, budget and the restaurant's real menu.
 
-> **State of this README.** It describes what is on `main` right now and is updated with
-> every landing commit. 21 Dec: project skeleton, config and first models. 23 Dec:
-> dataset, database models, seeding, allergen canonicalisation, the guardrail and commerce
-> service layer, and the REST routers. The app entry point (`app/main.py`) is still the
-> 21 Dec skeleton (only `/health`): wiring the routers into the running app, the MCP server,
-> the Genie agent and the test suite are not on `main` yet.
+> **Status.** What is on `main` right now. 21 Dec: project skeleton, config and first
+> models. 23 Dec: dataset, database models, seeding, allergen canonicalisation, the
+> guardrail and commerce service layer, and the REST routers. The app entry point
+> (`app/main.py`) is still the 21 Dec skeleton (only `/health`): the routers are not wired
+> into the running app yet, and the MCP server, the Genie agent and the test suite are not
+> here yet.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the layers, data model and trade-offs.
 
@@ -210,13 +210,11 @@ includes `token`, `user_id` and the resolved `profile`.
 | 23 Dec | Built data models, seeding with injection stripping, allergen canonicalisation and the guardrail/service layer | Kept all rules in `app/services/` so every surface shares them; stored confirmation snapshots with a cart fingerprint; category errors with stable codes |
 | 23 Dec | Implemented the order status lifecycle and simulator service and the preference memory service | Computed status from `placed_at` (no cron, restart-safe); background tick + in-process event bus; "usual order" and time-of-day chips from order history |
 | 23 Dec | Wrote the REST routers: auth/profile, catalog, cart, orders with SSE tracking, eval tokens | Thin routers over the service layer; bearer auth via one dependency; errors as `{"error": {code, message}}` |
-| 24 Dec | Trimmed 23 Dec to its first four backend commits and kept README/ARCHITECTURE limited to what is on `main` | Docs updated with every landing commit; no roadmap in the README |
 
 ## Known limitations
 
-- The service layer and routers were landed on 23 Dec but the app entry point is still the
-  21 Dec skeleton, so only `/health` is served; the MCP server, agent, web app, deployment
-  and eval results are not on `main` yet.
+- The app entry point is still the 21 Dec skeleton, so only `/health` is served right now;
+  the MCP server, agent, web app, deployment and eval results are not here yet.
 - Group orders and weather-based suggestions are not built.
 - Free-tier Gemini quotas answer bursts with 429/503 and cap `gemini-3.5-flash-lite` at 500
   requests/day: the agent retries with backoff.
