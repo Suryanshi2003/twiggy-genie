@@ -1,16 +1,16 @@
 # Architecture
 
-Twiggy Genie is one FastAPI service that will expose three surfaces over the same service
-layer: a **REST commerce API** (`/api/*`), a **remote MCP server** (Streamable HTTP at
-exactly `/mcp`, per-user bearer auth) and a **React single-page app** served by the same
-process. Because every surface calls the same Python functions in `app/services/`, the
-safety rules (allergens, diet, confirmation ids, high-value acknowledgement) cannot be
-bypassed by choosing a different surface.
+Twiggy Genie is one FastAPI service with three surfaces over the same service layer: a
+**REST commerce API** (`/api/*`), a **remote MCP server** (Streamable HTTP at exactly
+`/mcp`, per-user bearer auth) and a **React single-page app** served by the same process.
+Because every surface calls the same Python functions in `app/services/`, the safety rules
+(allergens, diet, confirmation ids, high-value acknowledgement) cannot be bypassed by
+choosing a different surface.
 
-> **State of this document (24 Dec).** The data layer, service layer and REST routers are on
-> `main` (23 Dec). The app wiring, MCP server and Genie agent land on 24 Dec; the web app
-> and deployment on 25 Dec; the eval harness on 26 Dec. Sections marked *landing next*
-> describe the design they follow and are expanded as each lands.
+> **State of this document.** It describes what is on `main` right now and is updated with
+> every landing commit. The data layer, service layer and REST routers are on `main`
+> (23 Dec); the app wiring, MCP server, Genie agent, web app, deployment and eval harness
+> are not on `main` yet.
 
 ## Layers (on `main` today)
 
@@ -28,11 +28,11 @@ bypassed by choosing a different surface.
   app/models.py             SQLAlchemy 2  ->  SQLite (dev/tests) / Postgres (prod)
 ```
 
-`app/main.py` is still the 21 Dec skeleton (`/health` only). The 24 Dec wiring commit adds
-the lifespan (schema creation, seeding, demo users, simulator task, event-bus loop) and
-includes the routers, the `/mcp` mount and the `/api/chat` router.
+`app/main.py` is still the 21 Dec skeleton (`/health` only); the lifespan (schema creation,
+seeding, demo users, simulator task, event-bus loop) and the router includes are not wired
+yet.
 
-*Landing next (24 Dec):* `app/mcp_server.py` (8 tools calling the same services, Streamable
+*Not on `main` yet:* `app/mcp_server.py` (8 tools calling the same services, Streamable
 HTTP at `/mcp`, bearer guard) and `app/agent/` (Genie loop opening one MCP session per turn
 against its own `/mcp`, LLM retry/backoff in `llm.py`, approval gate in `approval.py`).
 
@@ -50,7 +50,7 @@ Nine tables (`app/models.py`):
 | `cart_items` | Lines of a cart | `cart_id`, `dish_id`, `quantity` |
 | `order_confirmations` | Single-use preview tokens | `id` (the confirmation id), `user_id`, `cart_fingerprint`, `snapshot` (items, totals, restaurant), `total`, `high_value`, `high_value_acknowledged`, `expires_at`, `used_at`, `order_id` |
 | `orders` | Placed orders | `id` (`ORD-...`), `user_id`, `restaurant_id`, `restaurant_name`, `items` (JSON snapshot), `item_count`, `subtotal`, `total`, `status`, `eta_minutes`, `address`, `confirmation_id`, `timeline` (JSON), `placed_at`, `cancelled_at` |
-| `conversations` | Chat history per user (used by the agent from 24 Dec) | `user_id`, `title`, `messages` (JSON, OpenAI format) |
+| `conversations` | Chat history per user (for the agent) | `user_id`, `title`, `messages` (JSON, OpenAI format) |
 
 Allergens are canonicalised on input (`app/security.py`): aliases such as "nuts" expand to
 `peanut` + `tree_nut`, "milk"/"dairy" maps to `dairy`, etc. Diet rules, closed-restaurant
@@ -75,7 +75,7 @@ does not ask for. Adding a dish from another restaurant returns a clear
 | Orders above Rs 2,000 need a second, explicit confirmation | `preview_order(acknowledge_high_value=true)` issues a new confirmation; the old one cannot place | `HIGH_VALUE_CONFIRMATION_REQUIRED` |
 | Injected instructions in restaurant descriptions | Stripped at seed time (`app/sanitize.py`, sentence-level patterns, invisible characters removed); original kept in `description` for audit, sanitised text served everywhere | Flagged as `description_sanitized` |
 
-*Landing next (24 Dec):* the agent approval gate (`app/agent/approval.py`) checks the
+*Not on `main` yet:* the agent approval gate (`app/agent/approval.py`) checks the
 conversation history itself before allowing `place_order`: the latest user message must be
 an explicit yes (English or Hinglish, vetoed by words like "add", "swap", "wait", "nahi"),
 the confirmation id must come from a `preview_order` result earlier in the conversation,
@@ -94,8 +94,8 @@ A background task (`app/services/simulator.py`) ticks once a second: it syncs th
 each non-terminal order, persists changes and publishes the updated order on an in-process
 event bus, which `GET /api/orders/{id}/events` forwards as SSE `order_update` events (and
 `end` at `DELIVERED` / `CANCELLED`). Reads also sync on the fly, so a client that polls
-never sees a stale status between ticks. The task is started from the app lifespan in the
-24 Dec wiring commit.
+never sees a stale status between ticks. The task is wired to start from the app lifespan
+(not on `main` yet).
 
 ## Endpoints on `main`
 
@@ -108,8 +108,8 @@ never sees a stale status between ticks. The task is started from the app lifesp
 | cart (`routers/cart.py`) | `GET /api/cart`, `POST /api/cart/items`, `DELETE /api/cart/items/{dish_id}`, `DELETE /api/cart` |
 | orders (`routers/orders.py`) | `POST /api/orders/preview`, `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel`, `GET /api/orders/{id}/events` (SSE) |
 
-*Landing next:* `POST /mcp` (24 Dec), `POST /api/chat` + `/api/conversations` (24 Dec), the
-SPA at `/` (25 Dec).
+*Not on `main` yet:* `POST /mcp` (remote MCP server), `POST /api/chat` +
+`/api/conversations` (Genie chat), the SPA at `/`.
 
 ## Trade-offs
 

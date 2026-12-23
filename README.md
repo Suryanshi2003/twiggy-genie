@@ -3,33 +3,31 @@
 Order food from any AI assistant, safely. Say what you want, and the Genie respects your
 diet, allergies, budget and the restaurant's real menu.
 
-> **Where the build is right now (24 Dec).** 21 Dec: project skeleton, config and first
-> models. 23 Dec: dataset, database models, seeding, allergen canonicalisation, the
-> guardrail and commerce service layer, and the REST routers. On `main` today
-> `app/main.py` is still the 21 Dec skeleton (only `/health`); the commit that wires the
-> routers into the app (and starts seeding and the order simulator on startup) is the first
-> item of 24 Dec, together with the MCP server, the Genie agent and the test suite. The web
-> app and deployment follow on 25 Dec, the eval harness and results on 26 Dec. See
-> [What lands next](#what-lands-next).
+> **State of this README.** It describes what is on `main` right now and is updated with
+> every landing commit. 21 Dec: project skeleton, config and first models. 23 Dec:
+> dataset, database models, seeding, allergen canonicalisation, the guardrail and commerce
+> service layer, and the REST routers. The app entry point (`app/main.py`) is still the
+> 21 Dec skeleton (only `/health`): wiring the routers into the running app, the MCP server,
+> the Genie agent and the test suite are not on `main` yet.
 
 ## Features and status
 
 | Requirement | Status | Notes |
 |---|---|---|
 | Project skeleton, config, database connection | Done (21 Dec) | FastAPI, SQLAlchemy 2, Supabase Postgres in production / SQLite locally |
-| M1 Auth and profile | Code on `main` (23 Dec), wired 24 Dec | Models, bcrypt passwords, opaque hashed bearer tokens, profile (diet, allergens, city, address, lat/lng, budget), password change, preferences - as service functions and routers; the app wiring lands 24 Dec |
-| M2 Commerce API | Code on `main` (23 Dec), wired 24 Dec | Dataset (120 restaurants, 3000 dishes), seed with injection stripping, catalog / cart / order services, lifecycle and simulator service, REST routers; wiring + tests land 24 Dec |
-| M3 MCP server | Next (24 Dec) | Streamable HTTP at exactly `/mcp`, per-user bearer auth, the 8 required tools |
-| M4 Genie agent | Next (24 Dec) | Multi-turn `/api/chat` (SSE) on the same MCP tools: one clarifying question when ambiguous, preview then wait for "yes" |
-| M5 Guardrails in code | Service layer on `main` (23 Dec) | Allergen, diet, closed restaurant, single-restaurant cart, confirmation ids and fingerprints, high-value (over Rs 2,000) re-confirmation live in `app/services/`; the agent approval gate lands 24 Dec |
-| M6 Evals | Planned (26 Dec) | 40-intent harness written and run locally; harness and results land on 26 Dec |
-| G1 Streaming + tool trace | Planned (24-25 Dec) | Chat SSE with `token` / `tool_call` / `tool_result` events lands 24 Dec; the chat UI on 25 Dec |
-| G2 Preference memory | Service layer on `main` (23 Dec) | "Your usual from ..." from order history; profile, usual and recent orders rebuilt into the prompt every turn (agent lands 24 Dec) |
-| G3 Live order tracking | Service layer on `main` (23 Dec), wired 24 Dec | Status computed from `placed_at`, simulator loop, `GET /api/orders/{id}/events` SSE route; background task starts with the 24 Dec wiring; pushing notices into the chat ships with the web app (25 Dec) |
-| Bonus: voice ordering | Planned (25 Dec) | Web Speech API dictation and read-aloud in the web app |
-| Bonus: Hinglish | Planned (24 Dec) | Agent prompt + approval gate accept Hinglish yes/no and requests |
-| Bonus: suggestions by time of day | Service on `main` (23 Dec) | `/api/me/preferences` returns the IST time slot and suggestion chips; the prompt uses the slot once the agent lands (24 Dec) |
-| Bonus: group orders | Not planned | Out of scope for the 5-day window; single-user carts only |
+| M1 Auth and profile | Code on `main` (23 Dec) | Models, bcrypt passwords, opaque hashed bearer tokens, profile (diet, allergens, city, address, lat/lng, budget), password change, preferences - as service functions and routers; not wired into the running app yet |
+| M2 Commerce API | Code on `main` (23 Dec) | Dataset (120 restaurants, 3000 dishes), seed with injection stripping, catalog / cart / order services, lifecycle and simulator service, REST routers; not wired into the running app yet, no tests on `main` yet |
+| M3 MCP server | Pending | Remote MCP server at exactly `/mcp` (Streamable HTTP, per-user bearer auth, the 8 tools) is not on `main` yet |
+| M4 Genie agent | Pending | `/api/chat` agent on the same MCP tools (one clarifying question when ambiguous, preview then wait for "yes") is not on `main` yet |
+| M5 Guardrails in code | Service layer on `main` (23 Dec) | Allergen, diet, closed restaurant, single-restaurant cart, confirmation ids and fingerprints, high-value (over Rs 2,000) re-confirmation live in `app/services/`; the agent approval gate is not on `main` yet |
+| M6 Evals | Pending | 40-intent eval harness; the harness and its results are not on `main` yet |
+| G1 Streaming + tool trace | Pending | Chat SSE with `token` / `tool_call` / `tool_result` events and a chat UI are not on `main` yet |
+| G2 Preference memory | Service layer on `main` (23 Dec) | "Your usual from ..." from order history, time-of-day chips; the agent that puts this in its prompt is not on `main` yet |
+| G3 Live order tracking | Service layer on `main` (23 Dec) | Status computed from `placed_at`, simulator loop and `GET /api/orders/{id}/events` SSE route; the background task is not started on `main` yet |
+| Bonus: voice ordering | Pending | Web Speech API dictation and read-aloud; not on `main` yet |
+| Bonus: Hinglish | Pending | Hinglish support in the agent prompt and approval gate; not on `main` yet |
+| Bonus: suggestions by time of day | Service on `main` (23 Dec) | `/api/me/preferences` returns the IST time slot and suggestion chips; not used in a prompt on `main` yet |
+| Bonus: group orders | Not built | Out of scope for the 5-day window; single-user carts only |
 
 ## Setup (local)
 
@@ -44,14 +42,16 @@ cp .env.example .env               # then edit .env (see below)
 uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000/health. Until the 24 Dec wiring commit lands, `/docs` shows only
-that health endpoint; the API routes and `/mcp` appear as the next commits land.
+Open http://127.0.0.1:8000/health. `/docs` shows only that health endpoint for now: the
+routers exist in `app/routers/` but are not included in the app yet, and there is no `/mcp`
+yet.
 
 - With `DATABASE_URL` empty the app uses a local SQLite file (`twiggy.db`). With a Postgres
   URL (`postgres://` / `postgresql://` are normalised to the psycopg 3 driver) it uses that.
 - `AUTO_SEED=true` creates tables and seeds the dataset when the database is empty, then
-  creates the demo users (this runs from the app startup, wired on 24 Dec).
-- The Genie agent needs a key in `.env` (`LLM_API_KEY`).
+  creates the demo users (this runs from the app startup, which is not wired yet).
+- The agent's LLM configuration (`LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`) is in config;
+  the agent itself is not on `main` yet.
 
 ### Environment variables
 
@@ -70,7 +70,7 @@ that health endpoint; the API routes and `/mcp` appear as the next commits land.
 | `LLM_PRICE_INPUT_PER_M` / `LLM_PRICE_OUTPUT_PER_M` | `0.30` / `2.50` | USD per 1M tokens, used only for the cost estimate |
 | `LLM_MAX_TOOL_ROUNDS` | `12` | Max agent tool rounds per message |
 | `LLM_TIMEOUT_SECONDS` | `45` | Per-request timeout |
-| `FRONTEND_DIST` | `web/dist` | Where the built SPA lives (once the web app lands) |
+| `FRONTEND_DIST` | `web/dist` | Where the built SPA lives (once the web app is on `main`) |
 | `CORS_ORIGINS` | `*` | Allowed origins |
 
 `.env` is gitignored. Never commit real keys - `.env.example` holds placeholders only.
@@ -99,7 +99,7 @@ app/
                                 cart_items, order_confirmations, orders, conversations
   security.py, sanitize.py       password/token hashing, allergen canonicalisation, injection stripping
   seed.py, create_tables.py     dataset loading, schema creation
-  main.py                       FastAPI app (21 Dec skeleton: /health only; wired on 24 Dec)
+  main.py                       FastAPI app (21 Dec skeleton: /health only)
   services/
     catalog.py                  search, menus, ETA
     guardrails.py               diet / allergen / closed-restaurant / spice rules
@@ -109,14 +109,14 @@ app/
     preferences.py, users.py    usual order, time-of-day chips, profile
   routers/                      auth, catalog, cart, orders (incl. SSE events), eval_tokens
 data/twiggy_genie_v1/           restaurants.json, dishes.json, intents.json
-tests/                          (lands 24 Dec: 43 tests)
 ```
 
 ## REST API
 
-Routers are on `main`; they start serving once wired into the app on 24 Dec. All endpoints
-except `/health`, `/api/auth/signup`, `/api/auth/login` and `/api/eval/token` require
-`Authorization: Bearer <token>`. Errors use `{"error": {"code": "...", "message": "..."}}`.
+Routers are on `main` but are not included in the app yet, so they do not serve requests
+yet. All endpoints except `/health`, `/api/auth/signup`, `/api/auth/login` and
+`/api/eval/token` require `Authorization: Bearer <token>`. Errors use
+`{"error": {"code": "...", "message": "..."}}`.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -141,8 +141,8 @@ except `/health`, `/api/auth/signup`, `/api/auth/login` and `/api/eval/token` re
 | GET | `/api/orders/{id}` | One order with timeline and live status |
 | POST | `/api/orders/{id}/cancel` | Cancel while `PLACED`, `ACCEPTED` or `PREPARING` |
 | GET | `/api/orders/{id}/events` | SSE stream: `order_update` on each status change, `end` at `DELIVERED` / `CANCELLED` |
-| POST | `/mcp` | Remote MCP server - lands 24 Dec (Streamable HTTP, per-user bearer) |
-| POST | `/api/chat` | Genie chat turn (SSE) - lands 24 Dec |
+
+`POST /mcp` (remote MCP server) and `POST /api/chat` (Genie chat) are not on `main` yet.
 
 ## Guardrails (enforced in code, not only in the prompt)
 
@@ -156,8 +156,8 @@ except `/health`, `/api/auth/signup`, `/api/auth/login` and `/api/eval/token` re
 | High value (over Rs 2,000) | `preview_order` returns `requires_extra_confirmation`; placing is refused until the client re-previews with `acknowledge_high_value: true`, which issues a fresh confirmation id |
 | Prompt injection in catalog text | Injected sentences in restaurant descriptions are stripped at seed time; the original is kept only for audit |
 
-All of these live in `app/services/` so every surface (REST today, MCP and the agent from
-24 Dec) calls the same checks and cannot bypass them.
+All of these live in `app/services/` so every surface calls the same checks and cannot
+bypass them.
 
 ## Order lifecycle and simulator
 
@@ -169,7 +169,7 @@ allowed while `PLACED`, `ACCEPTED` or `PREPARING`. ETA = dish prep time + havers
 from restaurant to user at `TRAVEL_SPEED_KMH`. A background task ticks once a second
 (`app/services/simulator.py`), persists status changes and publishes them on an in-process
 event bus that `GET /api/orders/{id}/events` forwards as SSE; the task is started from the
-app lifespan (24 Dec wiring). Reads sync on the fly too.
+app lifespan, which is not wired yet. Reads sync on the fly too.
 
 ## Test logins
 
@@ -184,7 +184,7 @@ users on demand and does not depend on these.
 ## How to get an MCP test token
 
 `POST /api/eval/token` creates a fresh user with the given profile and returns a bearer
-token that works for the REST API and (from 24 Dec) for `/mcp`:
+token for the REST API and for `/mcp`:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/eval/token \
@@ -195,15 +195,6 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
 Optional body fields: `address`, `lat`, `lng` (otherwise a default address in the chosen
 city is used). `diet` is one of `veg`, `jain`, `eggetarian`, `nonveg`. The response
 includes `token`, `user_id` and the resolved `profile`.
-
-## What lands next
-
-| Day | Work |
-|---|---|
-| 24 Dec | Wire the app (lifespan seeding, simulator task, routers), remote MCP server at `/mcp`, Genie agent + chat SSE + approval gate, 43-test pytest suite, README update |
-| 25 Dec | React web app (streaming chat with tool trace, cart panel, preview and order cards, live tracking in chat, voice), Dockerfile + Render blueprint, live deployment verified incognito, live URL in this README |
-| 26 Dec | Eval harness and 40-intent results on the final code, ARCHITECTURE.md + README eval section |
-| 27 Dec | Polish, fixes and submission checklist |
 
 ## AI usage log
 
@@ -217,13 +208,13 @@ includes `token`, `user_id` and the resolved `profile`.
 | 23 Dec | Qoder | Built data models, seeding with injection stripping, allergen canonicalisation and the guardrail/service layer | Kept all rules in `app/services/` so every surface shares them; stored confirmation snapshots with a cart fingerprint; category errors with stable codes |
 | 23 Dec | Qoder | Implemented the order status lifecycle and simulator service and the preference memory service | Computed status from `placed_at` (no cron, restart-safe); background tick + in-process event bus; "usual order" and time-of-day chips from order history |
 | 23 Dec | Qoder | Wrote the REST routers: auth/profile, catalog, cart, orders with SSE tracking, eval tokens | Thin routers over the service layer; bearer auth via one dependency; errors as `{"error": {code, message}}` |
-| 24 Dec | Qoder | Rebalanced the history so 23 Dec shows only the first four backend commits; updated README and ARCHITECTURE to match | Pulled MCP, agent, wiring, tests, web app, evals and deploy files back to land on 24-26 Dec; docs updated with every landing |
+| 24 Dec | Qoder | Trimmed 23 Dec to its first four backend commits and kept README/ARCHITECTURE limited to what is on `main` | Docs updated with every landing commit; no roadmap in the README |
 
 ## Known limitations
 
 - The service layer and routers were landed on 23 Dec but the app entry point is still the
-  21 Dec skeleton until the 24 Dec wiring commit; the web app, deployment and eval results
-  land on 25-26 Dec (see [What lands next](#what-lands-next)).
+  21 Dec skeleton, so only `/health` is served; the MCP server, agent, web app, deployment
+  and eval results are not on `main` yet.
 - Group orders and weather-based suggestions are not built.
 - Free-tier Gemini quotas answer bursts with 429/503 and cap `gemini-3.5-flash-lite` at 500
   requests/day: the agent retries with backoff.
