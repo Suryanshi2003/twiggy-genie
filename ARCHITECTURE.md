@@ -1,40 +1,105 @@
 # Architecture
 
-Twiggy Genie is one FastAPI service with three surfaces over the same service layer: a
-**REST commerce API** (`/api/*`), a **remote MCP server** (Streamable HTTP at exactly
-`/mcp`, per-user bearer auth) and a **React single-page app** served by the same process.
-Because every surface calls the same Python functions in `app/services/`, the safety rules
-(allergens, diet, confirmation ids, high-value acknowledgement) cannot be bypassed by
-choosing a different surface.
+Twiggy Genie is one FastAPI service with three surfaces over the same service layer:
 
-> **State of this document.** It describes what is on `main` right now and is updated with
-> every landing commit. The data layer, service layer and REST routers are on `main`
-> (23 Dec); the app wiring, MCP server, Genie agent, web app, deployment and eval harness
-> are not on `main` yet.
+1. A **REST commerce API** (`/api/*`) used by tests and clients.
+2. A **remote MCP server** (Streamable HTTP at exactly `/mcp`, per-user bearer auth) that any
+   MCP-capable assistant can connect to.
+3. A **Genie chat agent** (`POST /api/chat`, SSE) that drives the same MCP tools.
 
-## Layers (on `main` today)
+Because the REST API, the MCP tools and the agent all call the same Python functions in
+`app/services/`, the safety rules (allergens, diet, confirmation ids, high-value
+acknowledgement) cannot be bypassed by choosing a different surface.
+
+Not in the repo yet: the web app (SPA), the eval harness and results, and deployment files.
+
+## System diagram
 
 ```
-  REST client / future SPA / eval harness
-            |
-            v
-  app/routers/*.py          auth, catalog, cart, orders (incl. SSE events), eval_tokens
-            |               thin HTTP layer: bearer auth -> user, pydantic in/out,
-            |               ServiceError -> {"error": {code, message}}
-            v
-  app/services/*.py         catalog, guardrails, cart, orders, lifecycle, simulator,
-            |               preferences, users   <- all business rules live here
-            v
-  app/models.py             SQLAlchemy 2  ->  SQLite (dev/tests) / Postgres (prod)
+  REST client / tests                 Any MCP client (Claude, Cursor, MCP Inspector)
+  +------------------+                +------------------------------------+
+  | Bearer <token>   |                | Bearer <token>                     |
+  +--------+---------+                +-----------------+------------------+
+           |                                            |
+           v                                            v
+  +--------------------------------------------------------------------------+
+  |                          FastAPI process                                  |
+  |  /api/auth, /api/me, /api/restaurants, /api/cart, /api/orders,           |
+  |  /api/orders/{id}/events (SSE), /api/eval/token      app/routers/*.py    |
+  |  /api/chat (SSE), /api/conversations                  app/routers/chat.py|
+  |  /mcp  Streamable HTTP, 8 tools                       app/mcp_server.py  |
+  |            |                     ^                                       |
+  |            v                     | same service functions                |
+  |  +--------------------------+   +-----------------------------------+   |
+  |  |  app/services/           |<--|  app/agent/genie.py               |   |
+  |  |  guardrails, cart,       |   |  LLM tool loop, approval.py gate  |   |
+  |  |  orders, catalog,        |   |  llm.py (retries), prompts.py     |   |
+  |  |  lifecycle, simulator,   |   +-----------------+-----------------+   |
+  |  |  preferences, users      |                     | MCP session per     |
+  |  +--------------------------+                     | turn, user's bearer |
+  |            |                                      +--> back to /mcp     |
+  |            v                                                             |
+  |  SQLAlchemy 2  -->  SQLite (dev/tests) / Postgres (prod)                 |
+  |  background task: order-status simulator (app/services/simulator.py)     |
+  +--------------------------------------------------------------------------+
+                                   |
+                                   v
+                     OpenAI-compatible LLM endpoint
+                     (default: Gemini, gemini-3.5-flash-lite)
 ```
 
-`app/main.py` is still the 21 Dec skeleton (`/health` only); the lifespan (schema creation,
-seeding, demo users, simulator task, event-bus loop) and the router includes are not wired
-yet.
+## Request flows
 
-*Not on `main` yet:* `app/mcp_server.py` (8 tools calling the same services, Streamable
-HTTP at `/mcp`, bearer guard) and `app/agent/` (Genie loop opening one MCP session per turn
-against its own `/mcp`, LLM retry/backoff in `llm.py`, approval gate in `approval.py`).
+### 1. Chat turn (`POST /api/chat`, SSE response)
+
+1. The router resolves the bearer token to a user and loads or creates the conversation.
+2. `app/agent/genie.py` rebuilds the system prompt from live data: profile (diet, allergens,
+   city, address, budget), usual order, recent orders and the IST time slot. The prompt is
+   never stored, so profile edits apply on the next message.
+3. The agent opens **one MCP session per turn** against this server's own `/mcp` with the
+   caller's bearer token, so it sees exactly the same tool schemas, errors and guardrails as
+   an external MCP client.
+4. Loop (max `LLM_MAX_TOOL_ROUNDS`):
+   - stream a chat completion with the 8 MCP tools (`stream_completion` in `app/agent/llm.py`,
+     which retries 429/5xx/connection errors with backoff before any text is emitted);
+   - forward text deltas as `token` events;
+   - for each tool call: emit `tool_call`, run the call (with the approval gate for
+     `place_order`), emit `tool_result`, plus derived `cart` / `preview` / `order` events;
+   - append results to the OpenAI-format history and continue.
+5. `done` carries `conversation_id`, token usage and cost. History is saved to
+   `conversations.messages`.
+
+Event order: `meta` -> (`token`* | `tool_call` -> `tool_result` -> optional derived event |
+`guardrail` | `error`)* -> `done`.
+
+### 2. MCP tools and the confirmation flow
+
+`POST /mcp` with `Authorization: Bearer <token>` (Streamable HTTP). Each tool resolves the
+user from the header and calls the service layer. Service errors are raised as MCP tool
+errors with a machine-readable code prefix (`ALLERGEN_BLOCKED: ...`), so an assistant can
+read the code and recover.
+
+`preview_order` validates the cart again and stores a single-use confirmation
+(`order_confirmations` row with a fingerprint of the cart, totals, expiry, default 10 min).
+`place_order` needs that `confirmation_id`: missing, expired, already used, stale (cart
+changed since preview) or un-acknowledged high-value ids are refused. If the total is above
+`HIGH_VALUE_LIMIT` (default Rs 2,000) the preview says `requires_extra_confirmation: true`
+and placing is refused until the client re-previews with `acknowledge_high_value: true`,
+which issues a fresh confirmation id.
+
+### 3. Order status simulator
+
+Status is **computed from `placed_at`** by stage index (`app/services/lifecycle.py`), so it
+is deterministic and survives restarts without a scheduler: `PLACED -> ACCEPTED ->
+PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`, one stage every `SIMULATOR_STAGE_SECONDS`
+(default 45s). `timeline` stores each stage time (`placed_at + i * stage_seconds`).
+Cancellation is allowed while the order is `PLACED`, `ACCEPTED` or `PREPARING`.
+
+A background task (`app/services/simulator.py`) ticks once a second: it syncs the status of
+each non-terminal order, persists changes and publishes the updated order on an in-process
+event bus, which `GET /api/orders/{id}/events` forwards as SSE `order_update` events (and
+`end` at `DELIVERED` / `CANCELLED`). Reads also sync on the fly, so a polling client never
+sees a stale status.
 
 ## Data model
 
@@ -43,14 +108,14 @@ Nine tables (`app/models.py`):
 | Table | Purpose | Key columns |
 |---|---|---|
 | `users` | Accounts and eval users | `email` (unique, nullable for eval users), `password_hash` (bcrypt), `diet`, `allergens` (JSON), `city`, `address`, `lat`, `lng`, `budget` |
-| `tokens` | Opaque bearer tokens | `token_hash` (SHA-256 of the token; the raw token is only returned once), `user_id`, `label` |
+| `tokens` | Opaque bearer tokens (REST + MCP) | `token_hash` (SHA-256 of the token; the raw token is only returned once), `user_id`, `label` |
 | `restaurants` | 120 restaurants from the dataset | `id` (`R001`...`R120`), `city`, `cuisine`, `description` (original, audit only), `description_safe` (injections stripped), `description_sanitized`, `lat`, `lng`, `rating`, `open_hours`, `is_open`, `price_band` |
 | `dishes` | 3000 dishes | `id` (`D0001`...`D3000`), `restaurant_id`, `name`, `veg_type`, `jain_friendly`, `spice_level`, `allergens` (JSON), `price`, `prep_minutes`, `rating` |
 | `carts` | One active cart per user, single restaurant | `user_id` (unique), `restaurant_id` |
 | `cart_items` | Lines of a cart | `cart_id`, `dish_id`, `quantity` |
 | `order_confirmations` | Single-use preview tokens | `id` (the confirmation id), `user_id`, `cart_fingerprint`, `snapshot` (items, totals, restaurant), `total`, `high_value`, `high_value_acknowledged`, `expires_at`, `used_at`, `order_id` |
 | `orders` | Placed orders | `id` (`ORD-...`), `user_id`, `restaurant_id`, `restaurant_name`, `items` (JSON snapshot), `item_count`, `subtotal`, `total`, `status`, `eta_minutes`, `address`, `confirmation_id`, `timeline` (JSON), `placed_at`, `cancelled_at` |
-| `conversations` | Chat history per user (for the agent) | `user_id`, `title`, `messages` (JSON, OpenAI format) |
+| `conversations` | Chat history per user | `user_id`, `title`, `messages` (JSON, OpenAI format) |
 
 Allergens are canonicalised on input (`app/security.py`): aliases such as "nuts" expand to
 `peanut` + `tree_nut`, "milk"/"dairy" maps to `dairy`, etc. Diet rules, closed-restaurant
@@ -58,9 +123,8 @@ checks and allergen intersections live in `app/services/guardrails.py` and are c
 `add_to_cart`, `preview_order` and `place_order` alike.
 
 Why a cart is single-restaurant: the dataset has one delivery ETA and one restaurant per
-order; mixing restaurants would need per-restaurant ETAs and split orders, which the brief
-does not ask for. Adding a dish from another restaurant returns a clear
-`CART_RESTAURANT_MISMATCH` error.
+order; mixing restaurants would need per-restaurant ETAs and split orders. Adding a dish
+from another restaurant returns a clear `CART_RESTAURANT_MISMATCH` error.
 
 ## Guardrails: enforced in code, not only in the prompt
 
@@ -70,59 +134,51 @@ does not ask for. Adding a dish from another restaurant returns a clear
 | Diet (veg, jain, eggetarian, nonveg) | same | `DIET_VIOLATION` |
 | Closed restaurant | add / preview / place | `CLOSED_RESTAURANT` |
 | Single restaurant per cart | `services/cart.py` | `CART_RESTAURANT_MISMATCH` |
-| Place only with a valid, unexpired confirmation from preview | `services/orders.py` | `INVALID_CONFIRMATION` / `CONFIRMATION_EXPIRED` / `CONFIRMATION_ALREADY_USED` |
+| `place_order` only with a valid, unexpired confirmation from `preview_order` | `services/orders.py` (MCP + REST) | `INVALID_CONFIRMATION` / `CONFIRMATION_EXPIRED` / `CONFIRMATION_ALREADY_USED` |
 | Cart unchanged since preview | `cart_fingerprint` comparison | `CONFIRMATION_STALE` |
 | Orders above Rs 2,000 need a second, explicit confirmation | `preview_order(acknowledge_high_value=true)` issues a new confirmation; the old one cannot place | `HIGH_VALUE_CONFIRMATION_REQUIRED` |
+| Agent must not place an order without a preview the user said yes to | `app/agent/approval.py` code gate inside the agent loop, independent of the model | `guardrail` SSE event + tool error, model gets a recovery message |
 | Injected instructions in restaurant descriptions | Stripped at seed time (`app/sanitize.py`, sentence-level patterns, invisible characters removed); original kept in `description` for audit, sanitised text served everywhere | Flagged as `description_sanitized` |
 
-*Not on `main` yet:* the agent approval gate (`app/agent/approval.py`) checks the
-conversation history itself before allowing `place_order`: the latest user message must be
-an explicit yes (English or Hinglish, vetoed by words like "add", "swap", "wait", "nahi"),
-the confirmation id must come from a `preview_order` result earlier in the conversation,
-and placing in the same reply that first shows the preview is blocked (`PREVIEW_NOT_SHOWN`).
+The approval gate in `approval.py` is deliberately separate from the model: even if the LLM
+is persuaded to call `place_order` early (or tries a confirmation id it invented), the code
+checks the conversation history itself - the latest user message must be an explicit yes
+(English or Hinglish, vetoed by words like "add", "swap", "wait", "nahi"), the confirmation
+id must exist in a `preview_order` result earlier in the conversation, and only one "yes"
+turn may separate preview and placement. `PREVIEW_NOT_SHOWN` blocks placing an order in the
+same reply that first shows the preview.
 
-## Order lifecycle and simulator
+## Agent design: asking vs acting
 
-Status is **computed from `placed_at`** by stage index (`app/services/lifecycle.py`), so it
-is deterministic and survives restarts without a scheduler: `PLACED -> ACCEPTED ->
-PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`, one stage every `SIMULATOR_STAGE_SECONDS`
-(default 45s). `timeline` stores the stage time (`placed_at + i * stage_seconds`).
-Cancellation is allowed while the order is `PLACED`, `ACCEPTED` or `PREPARING`. ETA = dish
-prep time + haversine distance from restaurant to user at `TRAVEL_SPEED_KMH`.
+The system prompt (`app/agent/prompts.py`) encodes one rule: **ask exactly one short
+clarifying question only when the request is genuinely ambiguous** - a named dish or
+restaurant that does not exist or has no clear best match, or a missing choice where
+guessing would likely be wrong - and otherwise pick the best compatible option and act. If
+a request cannot be satisfied at all (no compatible dish, everything closed), the agent says
+so and offers the closest safe alternative instead of inventing items. A price limit the
+user states applies to the `preview_order` total, and the agent must not quietly swap in a
+different kind of food (for example a main course for a dessert).
 
-A background task (`app/services/simulator.py`) ticks once a second: it syncs the status of
-each non-terminal order, persists changes and publishes the updated order on an in-process
-event bus, which `GET /api/orders/{id}/events` forwards as SSE `order_update` events (and
-`end` at `DELIVERED` / `CANCELLED`). Reads also sync on the fly, so a client that polls
-never sees a stale status between ticks. The task is wired to start from the app lifespan
-(not on `main` yet).
-
-## Endpoints on `main`
-
-| Group | Routes |
-|---|---|
-| health | `GET /health` (served today) |
-| auth and profile (`routers/auth.py`) | `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET/PUT /api/me`, `POST /api/me/password`, `GET /api/me/preferences` |
-| eval contract (`routers/eval_tokens.py`) | `POST /api/eval/token` |
-| catalog (`routers/catalog.py`) | `GET /api/restaurants`, `GET /api/restaurants/{id}`, `GET /api/restaurants/{id}/menu` |
-| cart (`routers/cart.py`) | `GET /api/cart`, `POST /api/cart/items`, `DELETE /api/cart/items/{dish_id}`, `DELETE /api/cart` |
-| orders (`routers/orders.py`) | `POST /api/orders/preview`, `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel`, `GET /api/orders/{id}/events` (SSE) |
-
-*Not on `main` yet:* `POST /mcp` (remote MCP server), `POST /api/chat` +
-`/api/conversations` (Genie chat), the SPA at `/`.
+The prompt is rebuilt per turn with the user's live profile and memory (usual order, recent
+orders, IST time-of-day slot), which powers suggestion chips ("Your usual from ...",
+"Dinner tonight") and lets the agent answer "my usual" without re-asking.
 
 ## Trade-offs
 
-- **One process, three surfaces.** Simpler to deploy and keeps REST/MCP/SPA on one origin;
+- **One process, three surfaces.** Simpler to deploy and keeps REST/MCP/chat on one origin;
   scales vertically. A busier deployment would split the agent worker from the API.
 - **Status computed from `placed_at`.** No cron needed, deterministic tests, and restarts
   never lose progress. The cost is that statuses cannot be paused per order; the stage
   length is a global setting (`SIMULATOR_STAGE_SECONDS`).
-- **Opaque hashed tokens rather than JWTs.** Revocation (logout) is immediate and tokens
-  can be listed/labelled; every request costs one indexed lookup.
-- **Conversation history stored as JSON on the conversation row.** Simple and adequate for
-  a chat thread; a message table would be better for analytics or partial-history queries.
+- **Opaque hashed tokens rather than JWTs.** Revocation (logout) is immediate and tokens can
+  be listed/labelled; every request costs one indexed lookup.
+- **Conversation history stored as JSON on the conversation row.** Simple and adequate for a
+  chat thread; a message table would be better for analytics or partial-history queries.
+- **LLM retries with bounded backoff (2s -> 30s, five retries).** Free-tier Gemini quotas
+  answer bursts with 429/503; retrying inside `stream_completion` before any token was
+  yielded keeps retries invisible and avoids duplicated streamed text.
 - **Injection stripping at seed time.** Fast and deterministic at read time; the trade-off
-  is that a new injection phrasing needs a pattern added in `app/sanitize.py`.
+  is that a new injection phrasing needs a pattern added in `app/sanitize.py` (the system
+  prompt is the second line of defence).
 - **SQLite for dev/tests, Postgres for production** through the same SQLAlchemy models;
   `DATABASE_URL` decides (Postgres URLs are normalised to the psycopg driver).
