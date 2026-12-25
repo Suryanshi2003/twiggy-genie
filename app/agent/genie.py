@@ -176,6 +176,16 @@ async def run_genie_turn(
             return
         tools = mcp.openai_tools()
 
+        # Cart-thrash guard: remember every cart state (fingerprint) seen in this turn. A weak
+        # model can ping-pong add/remove forever; the first repeated state earns a warning in the
+        # tool result, the second stops the tool loop so the turn ends with a real reply.
+        cart_seen: set[str] = set()
+        start_ok, start_cart, _ = await mcp.call_tool("view_cart", {})
+        if start_ok and isinstance(start_cart, dict) and start_cart.get("fingerprint"):
+            cart_seen.add(str(start_cart["fingerprint"]))
+        cart_repeats = 0
+        stop_tools = False
+
         for round_no in range(settings.llm_max_tool_rounds):
             messages = [{"role": "system", "content": system_prompt}, *history]
             result: LLMResult | None = None
@@ -241,7 +251,22 @@ async def run_genie_turn(
                     yield _event("tool_result", id=call_id, name=name, ok=True, message=summary, duration_ms=duration_ms)
                     for ev in _derived_events(name, data):
                         yield ev
-                    content_str = json.dumps(data, ensure_ascii=False, default=str)
+                    payload = data
+                    if isinstance(data, dict) and "fingerprint" in data and "items" in data and "item_count" in data:
+                        fp = str(data["fingerprint"])
+                        if fp in cart_seen:
+                            cart_repeats += 1
+                            payload = dict(data)
+                            payload["agent_note"] = (
+                                "CART_LOOP: the cart is back in a state it was already in earlier in this turn. "
+                                "Stop adding and removing items. Call preview_order for the current cart if it "
+                                "fits the user's limit, or move to cheaper dishes at another restaurant."
+                            )
+                            if cart_repeats >= 2:
+                                stop_tools = True
+                        else:
+                            cart_seen.add(fp)
+                    content_str = json.dumps(payload, ensure_ascii=False, default=str)
                     if len(content_str) > MAX_TOOL_CONTENT_CHARS:
                         content_str = content_str[:MAX_TOOL_CONTENT_CHARS] + " ...(truncated)"
                     history.append({"role": "tool", "tool_call_id": call_id, "content": content_str})
@@ -251,10 +276,40 @@ async def run_genie_turn(
                     history.append(
                         {"role": "tool", "tool_call_id": call_id, "content": json.dumps({"error": {"code": code, "message": err_msg}}, ensure_ascii=False)}
                     )
-        else:
-            error_code = "TOO_MANY_TOOL_CALLS"
-            error_message = "I got stuck going back and forth with the ordering tools. Please try rephrasing your request."
-            yield _event("error", code=error_code, message=error_message)
+            if stop_tools:
+                break
+        if not final_content:
+            # Tool budget used up (round limit or cart-thrash guard): one tool-less completion lets
+            # the model give a useful reply from what it already gathered instead of a dead end.
+            wrap_note = (
+                "(System note: the tool budget for this message is used up. Do not call any tools. "
+                "Reply to the user directly in at most 3 short sentences: say what is in the cart right "
+                "now with its restaurant and total, and ask what they would like to do next.)"
+            )
+            wrap_messages = [{"role": "system", "content": system_prompt}, *history, {"role": "user", "content": wrap_note}]
+            wrap_result: LLMResult | None = None
+            try:
+                async for kind, payload_ in stream_completion(wrap_messages, []):
+                    if kind == "text":
+                        yield _event("token", text=payload_)
+                    elif kind == "result":
+                        wrap_result = payload_
+            except Exception:
+                logger.exception("genie wrap-up completion failed")
+            if wrap_result is not None:
+                usage["llm_calls"] += 1
+                usage["prompt_tokens"] += wrap_result.prompt_tokens
+                usage["completion_tokens"] += wrap_result.completion_tokens
+                usage["total_tokens"] += wrap_result.total_tokens
+                if wrap_result.usage_estimated:
+                    usage["estimates"] += 1
+                final_content = (wrap_result.content or "").strip()
+            if final_content:
+                history.append({"role": "assistant", "content": final_content})
+            else:
+                error_code = "TOO_MANY_TOOL_CALLS"
+                error_message = "I got stuck going back and forth with the ordering tools. Please try rephrasing your request."
+                yield _event("error", code=error_code, message=error_message)
 
     except LLMNotConfigured as exc:
         error_code, error_message = "LLM_NOT_CONFIGURED", str(exc)

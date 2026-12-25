@@ -112,6 +112,7 @@ def suggestions(db: Session, user: User) -> list[dict]:
         "late_night": (f"Late-night craving: something {diet_phrase} under ₹300".strip(), "Late-night craving"),
     }
     prompt, label = slot_prompts[slot]
+    prompt = " ".join(prompt.split())
     chips.append({"kind": "time_of_day", "label": label, "prompt": prompt})
     chips.append(
         {

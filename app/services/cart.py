@@ -187,8 +187,10 @@ def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1) -> dic
             other_name = other.name if other else cart.restaurant_id
             raise ServiceError(
                 "CART_RESTAURANT_MISMATCH",
-                f"Your cart already has items from {other_name}. A cart can only hold one restaurant. "
-                "Remove those items first (add_to_cart with quantity=0 or a negative quantity), then add this dish.",
+                f"Your cart already has items from {other_name}. {dish.name} ({dish.id}) belongs to {restaurant.name} "
+                f"({restaurant.id}), and a cart can only hold one restaurant. Either add dishes from {other_name} "
+                f"(get_menu with restaurant_id {cart.restaurant_id}), or remove those items first "
+                "(add_to_cart with quantity=0 or a negative quantity), then add this dish.",
                 status_code=409,
             )
         cart.restaurant_id = restaurant.id

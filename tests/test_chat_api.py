@@ -140,6 +140,40 @@ async def test_chat_full_flow_streams_events_and_places_order(client, eval_token
     assert client.get(f"/api/conversations/{cid}", headers=auth(other)).status_code == 404
 
 
+async def _thrash_model(messages, tools=None, *, model=None):
+    """Adds and removes the same dish forever: exercises the cart-thrash guard and tool-less wrap-up."""
+    if not tools:
+        text = "Your cart has one item. Shall I preview it?"
+        yield ("text", text)
+        yield ("result", _fake_result(content=text))
+        return
+    tool_msgs = [m for m in messages if m.get("role") == "tool"]
+    qty = 1 if len(tool_msgs) % 2 == 0 else -1
+    call = {"id": f"call_t{len(tool_msgs)}", "type": "function", "function": {"name": "add_to_cart", "arguments": json.dumps({"dish_id": "D0005", "quantity": qty})}}
+    yield ("result", _fake_result(tool_calls=[call]))
+
+
+@pytest.mark.asyncio
+async def test_chat_stops_cart_thrash_and_answers_without_tools(client, eval_token, monkeypatch):
+    import app.agent.genie as genie_mod
+
+    monkeypatch.setattr(genie_mod, "stream_completion", _thrash_model)
+    monkeypatch.setattr(settings, "llm_api_key", "test-key-not-used")
+    token = eval_token(diet="veg", allergens=[], city="Bengaluru", budget=500)
+
+    events = _stream_chat(client, token, "Plan a dinner under 400")
+    calls = [d for e, d in events if e == "tool_call"]
+    # empty -> add -> remove (repeat 1, warned) -> add (repeat 2, stop)
+    assert len(calls) == 3
+    text = "".join(d["text"] for e, d in events if e == "token")
+    assert "Shall I preview it?" in text
+    done = events[-1][1]
+    assert done["error"] is None
+    assert done["usage"]["tool_calls"] == 3
+    assert done["usage"]["llm_calls"] == 4  # 3 tool rounds + 1 tool-less wrap-up
+    assert not any(e == "error" for e, _ in events)
+
+
 @pytest.mark.asyncio
 async def test_chat_approval_gate_blocks_rogue_place_order(client, eval_token, monkeypatch):
     import app.agent.genie as genie_mod
