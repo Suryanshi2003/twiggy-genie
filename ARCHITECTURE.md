@@ -13,7 +13,8 @@ Because the REST API, the MCP tools and the agent all call the same Python funct
 `app/services/`, the safety rules (allergens, diet, confirmation ids, high-value
 acknowledgement) cannot be bypassed by choosing a different surface.
 
-Not in the repo yet: the eval harness and results. The service is not deployed yet.
+Not in the repo yet: the eval harness and results. Live deployment:
+https://twiggy-genie-lmax.onrender.com (one Render Docker web service, Postgres on Supabase).
 
 ## System diagram
 

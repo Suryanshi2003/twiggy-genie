@@ -3,7 +3,7 @@
 Order food from any AI assistant, safely. Say what you want, and it respects your diet,
 allergies, budget and the restaurant's real menu.
 
-**Live URL:** not deployed yet
+**Live URL:** https://twiggy-genie-lmax.onrender.com
 
 ## Feature status
 
@@ -110,3 +110,4 @@ Pending: the eval harness and its results are not in the repo yet.
 | 25 Dec | Built the React web app: chat with streaming replies and tool trace, live cart panel, preview and order cards, conversation sidebar, profile editor | Vite + React + TypeScript with no UI library; SSE read with fetch + ReadableStream because EventSource cannot send the bearer header; order tracking stream pushes status updates into the chat |
 | 25 Dec | Added voice ordering (mic dictation and read-aloud) and suggestion chips to the chat | Web Speech API with `en-IN`; buttons hidden when the browser has no support; chips come from `/api/me/preferences` ("Your usual from ...", time-of-day, Hinglish) |
 | 25 Dec | Wrote the Dockerfile (Node build stage + Python runtime) and the Render blueprint | One container serves API, MCP and the SPA; secrets only through env vars marked `sync: false`; health check on `/health` |
+| 25 Dec | Deployed to Render on Supabase Postgres and checked the live URL (health, SPA + assets, demo login, eval token, MCP initialize and tools/list, live chat turns with preview and confirmation, allergen block, confirmation reuse block, order tracking stream, cancel) | One free Docker web service from `render.yaml`; the live link serves all four surfaces and the 8 MCP tools answer there |
