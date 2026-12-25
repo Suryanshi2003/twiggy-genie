@@ -165,9 +165,19 @@ so and offers the closest safe alternative instead of inventing items. A price l
 user states applies to the `preview_order` total, and the agent must not quietly swap in a
 different kind of food (for example a main course for a dessert).
 
-The prompt is rebuilt per turn with the user's live profile and memory (usual order, recent
-orders, IST time-of-day slot), which powers suggestion chips ("Your usual from ...",
-"Dinner tonight") and lets the agent answer "my usual" without re-asking.
+The prompt is rebuilt per turn with the user's live profile and memory (usual order with its
+dish ids, recent orders, IST time-of-day slot), which powers suggestion chips ("Your usual
+from ...", "Dinner tonight") and lets the agent answer "my usual" without re-asking.
+
+Budget requests have their own prompt section ("Building an order under a price limit"):
+read real prices from `get_menu` or search results and add them up before touching the cart,
+never add a dish that pushes the cart total over the limit, never re-add a dish just removed,
+and keep every add to the restaurant already in the cart. Because a small model can still
+ping-pong under pressure, the loop also has a code guard: the cart fingerprint is remembered
+after every cart-mutating tool call, a repeat earns a `CART_LOOP` note in the tool result,
+and a second repeat stops the tool phase. When the tool budget runs out (round limit or the
+guard), the model gets one final tool-less completion to summarise the cart and ask the user
+how to proceed, so the turn ends with a usable reply instead of a dead end.
 
 ## Frontend
 
