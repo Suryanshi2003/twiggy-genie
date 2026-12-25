@@ -16,17 +16,18 @@ allergies, budget and the restaurant's real menu.
 | M4 Genie agent | Done | `POST /api/chat` (SSE) on the same MCP tools: multi-turn edits ("make it two"), one clarifying question when ambiguous, always previews and waits for "yes" before ordering |
 | M5 Guardrails in code | Done | Allergens, diet, closed restaurant, single-restaurant cart, confirmation ids and cart fingerprints, high-value (over Rs 2,000) re-confirmation, injected description text stripped at seed, agent approval gate in code |
 | M6 Evals | Pending | 40-intent eval harness and results not in the repo yet |
-| G1 Streaming + tool trace | In progress | Chat SSE stream with `token`, `tool_call`, `tool_result`, `cart`, `preview`, `order` events; web UI pending |
-| G2 Preference memory | Done | "Your usual from ..." from order history; profile, usual order, recent orders and time of day are rebuilt into the prompt every turn |
-| G3 Live order tracking | In progress | Simulator ticks once a second and `GET /api/orders/{id}/events` streams status changes (SSE); pushing updates into the chat UI pending |
-| Bonus: voice ordering | Pending | Web Speech API dictation and read-aloud (web app pending) |
-| Bonus: Hinglish | Done | Agent understands and replies to Hinglish; the approval gate accepts Hinglish yes/no |
+| Genie web app | Done | React + Vite SPA served by the same FastAPI process: sign-in, streaming chat with a collapsible tool-call trace, live cart panel, preview and order cards, conversation history, profile editor |
+| G1 Streaming replies + tool trace | Done | Chat SSE stream (`token`, `tool_call`, `tool_result`, `cart`, `preview`, `order` events) rendered live with a readable tool trace in the chat view |
+| G2 Preference memory | Done | "Your usual from ..." from order history; profile, usual order, recent orders and time of day are rebuilt into the prompt every turn; the web app shows them as suggestion chips |
+| G3 Live order tracking | Done | Simulator ticks once a second, `GET /api/orders/{id}/events` streams status changes (SSE), and the web app pushes "order is now ..." notices into the chat and updates the order card |
+| Bonus: voice ordering | Done | Web Speech API dictation (mic button) and read-aloud of replies in the chat view; hidden when the browser lacks support |
+| Bonus: Hinglish | Done | Agent understands and replies to Hinglish; the approval gate accepts Hinglish yes/no; a "Hinglish: kuch spicy" suggestion chip |
 | Bonus: suggestions by time of day | Done | `/api/me/preferences` returns the IST time slot and suggestion chips; the prompt includes the time slot |
 | Bonus: group orders | Not built | Out of scope for the 5-day window |
 
 ## Setup
 
-Requires Python 3.12+.
+Requires Python 3.12+ and Node 22+ (to build the web app).
 
 ```bash
 python -m venv .venv
@@ -34,16 +35,19 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
 cp .env.example .env               # then fill in the values
+
+cd web && npm ci && npm run build && cd ..   # builds the SPA into web/dist
 uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000/health and http://127.0.0.1:8000/docs (interactive REST docs).
-`.env.example` lists every setting with its default: `DATABASE_URL` (empty = local SQLite
-`twiggy.db`; Postgres URL in production), `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`,
-`LLM_MAX_TOOL_ROUNDS`, `LLM_TIMEOUT_SECONDS`, `LLM_PRICE_INPUT_PER_M`,
-`LLM_PRICE_OUTPUT_PER_M`, `AUTO_SEED`, `HIGH_VALUE_LIMIT`, `SPICY_MIN_LEVEL`,
-`TRAVEL_SPEED_KMH`, `CONFIRMATION_TTL_MINUTES`, `SIMULATOR_STAGE_SECONDS`, `FRONTEND_DIST`,
-`CORS_ORIGINS`. `.env` is gitignored; never commit real keys.
+Open http://127.0.0.1:8000/ (web app), http://127.0.0.1:8000/docs (interactive REST docs)
+and http://127.0.0.1:8000/health. `.env.example` lists every setting with its default:
+`DATABASE_URL` (empty = local SQLite `twiggy.db`; Postgres URL in production),
+`LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_MAX_TOOL_ROUNDS`, `LLM_TIMEOUT_SECONDS`,
+`LLM_PRICE_INPUT_PER_M`, `LLM_PRICE_OUTPUT_PER_M`, `AUTO_SEED`, `HIGH_VALUE_LIMIT`,
+`SPICY_MIN_LEVEL`, `TRAVEL_SPEED_KMH`, `CONFIRMATION_TTL_MINUTES`,
+`SIMULATOR_STAGE_SECONDS`, `FRONTEND_DIST`, `CORS_ORIGINS`. `.env` is gitignored; never
+commit real keys.
 
 On first start (`AUTO_SEED=true`) the app creates the tables, seeds the dataset and creates
 the demo users below. REST and MCP work without an LLM key; `/api/chat` needs `LLM_API_KEY`.
@@ -77,7 +81,8 @@ one of `veg`, `jain`, `eggetarian`, `nonveg`. Connect an MCP client to
 ## Tests and evals
 
 ```bash
-pytest      # 43 tests: auth, catalog, cart guardrails, orders, MCP, agent gate, chat API, units
+pytest                                    # 43 tests: auth, catalog, cart guardrails, orders, MCP, agent gate, chat API, units
+cd web && npm run typecheck && npm run build   # web app type check and production build
 ```
 
 The tests use a temp SQLite database and stubs; they need no network and no API key. The
@@ -102,3 +107,6 @@ Pending: the eval harness and its results are not in the repo yet.
 | 24 Dec | Exposed the remote MCP server at `/mcp` and wired the app together | MCP tools call the same service functions as REST so guardrails cannot be bypassed; lifespan seeds the dataset and starts the order simulator; bearer auth per user |
 | 24 Dec | Built the Genie agent loop, the approval gate and the chat SSE stream | One MCP session per turn against our own `/mcp`; the gate checks the last user message and an earlier preview in code instead of trusting the model; LLM retries with backoff before any text streams |
 | 24 Dec | Wrote the pytest suite (43 tests) | Temp SQLite and stubs, no network needed; confirmation reuse/expiry, high-value re-confirmation and approval-gate vetoes covered explicitly |
+| 25 Dec | Built the React web app: chat with streaming replies and tool trace, live cart panel, preview and order cards, conversation sidebar, profile editor | Vite + React + TypeScript with no UI library; SSE read with fetch + ReadableStream because EventSource cannot send the bearer header; order tracking stream pushes status updates into the chat |
+| 25 Dec | Added voice ordering (mic dictation and read-aloud) and suggestion chips to the chat | Web Speech API with `en-IN`; buttons hidden when the browser has no support; chips come from `/api/me/preferences` ("Your usual from ...", time-of-day, Hinglish) |
+| 25 Dec | Wrote the Dockerfile (Node build stage + Python runtime) and the Render blueprint | One container serves API, MCP and the SPA; secrets only through env vars marked `sync: false`; health check on `/health` |

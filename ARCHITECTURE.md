@@ -2,50 +2,55 @@
 
 Twiggy Genie is one FastAPI service with three surfaces over the same service layer:
 
-1. A **REST commerce API** (`/api/*`) used by tests and clients.
+1. A **REST commerce API** (`/api/*`) used by the web app and tests.
 2. A **remote MCP server** (Streamable HTTP at exactly `/mcp`, per-user bearer auth) that any
    MCP-capable assistant can connect to.
 3. A **Genie chat agent** (`POST /api/chat`, SSE) that drives the same MCP tools.
+4. A **React single-page app** (`web/`, built into `web/dist`, served by the same process)
+   where people chat with the Genie, edit their cart and track orders.
 
 Because the REST API, the MCP tools and the agent all call the same Python functions in
 `app/services/`, the safety rules (allergens, diet, confirmation ids, high-value
 acknowledgement) cannot be bypassed by choosing a different surface.
 
-Not in the repo yet: the web app (SPA), the eval harness and results, and deployment files.
+Not in the repo yet: the eval harness and results. The service is not deployed yet.
 
 ## System diagram
 
 ```
-  REST client / tests                 Any MCP client (Claude, Cursor, MCP Inspector)
-  +------------------+                +------------------------------------+
-  | Bearer <token>   |                | Bearer <token>                     |
-  +--------+---------+                +-----------------+------------------+
-           |                                            |
-           v                                            v
-  +--------------------------------------------------------------------------+
-  |                          FastAPI process                                  |
-  |  /api/auth, /api/me, /api/restaurants, /api/cart, /api/orders,           |
-  |  /api/orders/{id}/events (SSE), /api/eval/token      app/routers/*.py    |
-  |  /api/chat (SSE), /api/conversations                  app/routers/chat.py|
-  |  /mcp  Streamable HTTP, 8 tools                       app/mcp_server.py  |
-  |            |                     ^                                       |
-  |            v                     | same service functions                |
-  |  +--------------------------+   +-----------------------------------+   |
-  |  |  app/services/           |<--|  app/agent/genie.py               |   |
-  |  |  guardrails, cart,       |   |  LLM tool loop, approval.py gate  |   |
-  |  |  orders, catalog,        |   |  llm.py (retries), prompts.py     |   |
-  |  |  lifecycle, simulator,   |   +-----------------+-----------------+   |
-  |  |  preferences, users      |                     | MCP session per     |
-  |  +--------------------------+                     | turn, user's bearer |
-  |            |                                      +--> back to /mcp     |
-  |            v                                                             |
-  |  SQLAlchemy 2  -->  SQLite (dev/tests) / Postgres (prod)                 |
-  |  background task: order-status simulator (app/services/simulator.py)     |
-  +--------------------------------------------------------------------------+
-                                   |
-                                   v
-                     OpenAI-compatible LLM endpoint
-                     (default: Gemini, gemini-3.5-flash-lite)
+  Browser (React SPA at /)             REST client / tests         Any MCP client (Claude, Cursor, MCP Inspector)
+  +--------------------------+         +------------------+        +--------------------------------+
+  | fetch /api/* and SSE     |         | Bearer <token>   |        | Bearer <token>                 |
+  | with the bearer header   |         +--------+---------+        +---------------+----------------+
+  +------------+-------------+                  |                                  |
+               |                                |                                  |
+               +--------------------------------+----------------------------------+
+                                                v
+  +--------------------------------------------------------------------------------------+
+  |                                  FastAPI process                                      |
+  |  /api/auth, /api/me, /api/restaurants, /api/cart, /api/orders,                       |
+  |  /api/orders/{id}/events (SSE), /api/eval/token        app/routers/*.py              |
+  |  /api/chat (SSE), /api/conversations                    app/routers/chat.py          |
+  |  /mcp  Streamable HTTP, 8 tools                         app/mcp_server.py            |
+  |  / and /assets  built SPA from web/dist                 app/main.py                  |
+  |            |                              ^                                           |
+  |            v                              | same service functions                    |
+  |  +--------------------------+   +-----------------------------------+                |
+  |  |  app/services/           |<--|  app/agent/genie.py               |                |
+  |  |  guardrails, cart,       |   |  LLM tool loop, approval.py gate  |                |
+  |  |  orders, catalog,        |   |  llm.py (retries), prompts.py     |                |
+  |  |  lifecycle, simulator,   |   +-----------------+-----------------+                |
+  |  |  preferences, users      |                     | MCP session per turn,             |
+  |  +--------------------------+                     | user's bearer, back to /mcp       |
+  |            |                                      +-----------------------------------+
+  |            v                                                                          |
+  |  SQLAlchemy 2  -->  SQLite (dev/tests) / Postgres (prod)                              |
+  |  background task: order-status simulator (app/services/simulator.py)                  |
+  +--------------------------------------------------------------------------------------+
+                                     |
+                                     v
+                       OpenAI-compatible LLM endpoint
+                       (default: Gemini, gemini-3.5-flash-lite)
 ```
 
 ## Request flows
@@ -163,10 +168,48 @@ The prompt is rebuilt per turn with the user's live profile and memory (usual or
 orders, IST time-of-day slot), which powers suggestion chips ("Your usual from ...",
 "Dinner tonight") and lets the agent answer "my usual" without re-asking.
 
+## Frontend
+
+The web app in `web/` is a Vite + React 18 + TypeScript (strict) single-page app with no UI
+library. `npm run build` emits `web/dist`, which FastAPI serves at `/` (with `/assets` and
+`/favicon.svg`); client routes fall back to `index.html`.
+
+- **Session.** The bearer token and user object are kept in `localStorage` under
+  `twiggy.session`. Every API call sends `Authorization: Bearer <token>`; a 401 from any call
+  clears the session and returns to the sign-in screen.
+- **Streaming.** `streamChat` POSTs to `/api/chat` and reads the SSE body with `fetch` +
+  `ReadableStream`, parsing `event:`/`data:` frames. The chat view renders `token` deltas as
+  they arrive and shows the `tool_call` / `tool_result` pair as a collapsible tool trace;
+  `cart`, `preview`, `order` and `guardrail` events update the cart panel and order cards.
+- **Order tracking.** `streamOrderEvents` opens `GET /api/orders/{id}/events` and reads it the
+  same way (EventSource cannot send the bearer header). Each `order_update` updates the order
+  card and pushes a short "order is now ..." notice into the chat; `end` closes the stream.
+- **Preferences.** `GET /api/me/preferences` feeds suggestion chips ("Your usual from ...",
+  time-of-day, Hinglish) shown above the composer.
+- **Voice.** The mic button uses `SpeechRecognition` / `webkitSpeechRecognition` (`en-IN`) and
+  the read-aloud button uses `speechSynthesis`; both are hidden when the browser lacks them.
+
+## Packaging and deployment
+
+`Dockerfile` is a two-stage build: `node:22-alpine` installs `web/` dependencies and runs
+`npm run build`; `python:3.12-slim` installs `requirements.txt`, copies `app/`, `data/` and
+the built `web/dist`, and starts `uvicorn app.main:app` on `${PORT:-8000}` with
+`FRONTEND_DIST=web/dist` and `AUTO_SEED=true`. `.dockerignore` keeps `.env`, tests, evals,
+`web/node_modules`, `web/dist`, the decision log and the docs out of the image.
+
+`render.yaml` is a Render Blueprint for one free Docker web service (`twiggy-genie`, health
+check `/health`) with `DATABASE_URL` and `LLM_API_KEY` marked `sync: false` so they are set
+in the dashboard and never stored in the repo, and the Gemini endpoint, model, seed flag,
+stage length and frontend path fixed as plain env vars.
+
 ## Trade-offs
 
-- **One process, three surfaces.** Simpler to deploy and keeps REST/MCP/chat on one origin;
-  scales vertically. A busier deployment would split the agent worker from the API.
+- **No UI library; SSE via `fetch` + `ReadableStream`.** The bundle is about 61 kB gzipped
+  JavaScript plus 7 kB gzipped CSS and has no framework runtime to keep in sync. The cost is
+  that SSE framing and light inline formatting are hand-written in `web/src/api.ts` and
+  `web/src/format.tsx`.
+- **One process, three surfaces.** Simpler to deploy and keeps REST/MCP/chat/SPA on one
+  origin; scales vertically. A busier deployment would split the agent worker from the API.
 - **Status computed from `placed_at`.** No cron needed, deterministic tests, and restarts
   never lose progress. The cost is that statuses cannot be paused per order; the stage
   length is a global setting (`SIMULATOR_STAGE_SECONDS`).
