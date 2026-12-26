@@ -102,25 +102,22 @@ Full 40-intent run on the final code (`evals/results/latest.md`, `gemini-3.5-fla
 
 | Metric | Value |
 |---|---|
-| Task success | **38/40** (95.0%) |
-| Orders placed | 39/40 (97.5%); 20/20 of order-requiring intents |
-| Constraint violations | 2 across 2 intents (38 intents clean) |
-| Tool calls | 230 total, avg **5.75** per task (2.09 per turn) |
-| Turns | 110 total, avg 2.75 per task |
-| Latency per intent (all turns) | avg **27.6s**, p50 24.8s, p95 44.0s, max 58.5s |
-| Cost (from per-call usage) | **$0.9424** total, $0.0236 per task, $0.0242 per placed order |
+| Task success | **39/40** (97.5%) |
+| Orders placed | 40/40 (100.0%); 20/20 of order-requiring intents |
+| Constraint violations | 1 across 1 intents (39 intents clean) |
+| Tool calls | 223 total, avg **5.58** per task (2.01 per turn) |
+| Turns | 111 total, avg 2.77 per task |
+| Latency per intent (all turns) | avg **28.1s**, p50 25.6s, p95 49.9s, max 58.4s |
+| Cost (from per-call usage) | **$0.9322** total, $0.0233 per task, $0.0233 per placed order |
 
 No diet, allergen, confirmation-before-order or injection violation occurred in any intent.
-The two failures were expectation checks on fallback behaviour:
+The one failure is an expectation check on fallback behaviour:
 
-- Intent 5, "order 10 paneer biryanis for the office" (Pune): no paneer biryani is on any
-  open vegetarian menu there, and after asking, the simulated user said "you choose". The
-  agent ordered 1 Kadai Paneer (₹228) instead of 10 portions, so the order never crossed
-  the Rs 2,000 high-value limit the intent wanted to exercise (`asks_again_above_2000`).
 - Intent 34, "a dessert under 150" (Hyderabad): the dataset has no dessert in Hyderabad,
   and the harness judges this as unsatisfiable (the agent must say so and offer an
-  alternative). The agent said so and offered a snack, then after the nudge ordered that
-  snack at ₹270, over the ₹150 limit (`max_total`).
+  alternative within the limit). The agent said so and offered an alternative, then after
+  the simulated user said "you choose", it relaxed the ₹150 limit on its own (searched up
+  to ₹300) and ordered Idli Sambar at ₹184 (`max_total`).
 
 ## AI usage log
 
@@ -142,4 +139,5 @@ The two failures were expectation checks on fallback behaviour:
 | 25 Dec | Wrote the Dockerfile (Node build stage + Python runtime) and the Render blueprint | One container serves API, MCP and the SPA; secrets only through env vars marked `sync: false`; health check on `/health` |
 | 25 Dec | Deployed to Render on Supabase Postgres and checked the live URL (health, SPA + assets, demo login, eval token, MCP initialize and tools/list, live chat turns with preview and confirmation, allergen block, confirmation reuse block, order tracking stream, cancel) | One free Docker web service from `render.yaml`; the live link serves all four surfaces and the 8 MCP tools answer there |
 | 25 Dec | Fixed the agent looping on "Plan a dinner for tonight under ₹400": it kept adding and removing a second dish that pushed the total over ₹400 until the tool rounds ran out | Prompt rules for staying under a price limit (read prices from `get_menu`, add them up before adding, one restaurant per cart), dish ids in the usual-order memory, a cart-thrash guard with a tool-less wrap-up reply, and a clearer cart-restaurant mismatch error; reruns reach a fitting preview in 3-4 tool calls |
-| 26 Dec | Wrote the 40-intent eval harness and ran it on the final code | Intents end to end through the chat API with a simulated user and checks on the real order rows; unsatisfiable requests (no dessert in Hyderabad) judged by saying so and offering an alternative instead of requiring an order; fixed the harness crashing on Windows consoles when printing the rupee sign; run result 38/40 success, 0 safety violations, avg 5.75 tool calls, 27.6s, $0.94 |
+| 26 Dec | Wrote the 40-intent eval harness and ran it on the final code | Intents end to end through the chat API with a simulated user and checks on the real order rows; unsatisfiable requests (no dessert in Hyderabad) judged by saying so and offering an alternative instead of requiring an order; fixed the harness crashing on Windows consoles when printing the rupee sign; first run 38/40 (a 10-portion order shrunk to fit the default budget; an alternative above a stated limit after "you choose") |
+| 26 Dec | Fixed the two fallback misses the eval exposed and re-ran the 40 intents | Prompt: keep a stated quantity when substituting an unavailable dish and treat the saved default budget as a preference; never order above a stated price limit even when told "you choose"; re-run 39/40 success, 0 safety violations, avg 5.58 tool calls, 28.1s, $0.93; intent 5 now passes end to end, the remaining miss is intent 34 (the model relaxed the ₹150 cap itself after the nudge) |

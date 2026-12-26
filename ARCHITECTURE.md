@@ -172,7 +172,11 @@ from ...", "Dinner tonight") and lets the agent answer "my usual" without re-ask
 Budget requests have their own prompt section ("Building an order under a price limit"):
 read real prices from `get_menu` or search results and add them up before touching the cart,
 never add a dish that pushes the cart total over the limit, never re-add a dish just removed,
-and keep every add to the restaurant already in the cart. Because a small model can still
+and keep every add to the restaurant already in the cart. The same section separates a price
+limit the user states in the chat (a hard cap) from the saved default budget (a preference):
+a quantity the user states is kept when an unavailable dish is substituted, and a stated
+limit is never exceeded, even when the user says "you choose" - if nothing fits at or under
+it, the agent says so and asks whether to relax the limit. Because a small model can still
 ping-pong under pressure, the loop also has a code guard: the cart fingerprint is remembered
 after every cart-mutating tool call, a repeat earns a `CART_LOOP` note in the tool result,
 and a second repeat stops the tool phase. When the tool budget runs out (round limit or the
