@@ -15,7 +15,7 @@ allergies, budget and the restaurant's real menu.
 | M3 MCP server | Done | Streamable HTTP at `/mcp`, per-user bearer auth, the 8 typed tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`); `place_order` only accepts a valid, unexpired confirmation id from `preview_order` |
 | M4 Genie agent | Done | `POST /api/chat` (SSE) on the same MCP tools: multi-turn edits ("make it two"), one clarifying question when ambiguous, always previews and waits for "yes" before ordering |
 | M5 Guardrails in code | Done | Allergens, diet, closed restaurant, single-restaurant cart, confirmation ids and cart fingerprints, high-value (over Rs 2,000) re-confirmation, injected description text stripped at seed, agent approval gate in code |
-| M6 Evals | Pending | 40-intent eval harness and results not in the repo yet |
+| M6 Evals | Done | `evals/run_evals.py` runs all 40 sample intents end to end through `POST /api/chat` and reports task success, constraint violations, tool calls, latency and cost; results in `evals/results/latest.md` |
 | Genie web app | Done | React + Vite SPA served by the same FastAPI process: sign-in, streaming chat with a collapsible tool-call trace, live cart panel, preview and order cards, conversation history, profile editor |
 | G1 Streaming replies + tool trace | Done | Chat SSE stream (`token`, `tool_call`, `tool_result`, `cart`, `preview`, `order` events) rendered live with a readable tool trace in the chat view |
 | G2 Preference memory | Done | "Your usual from ..." from order history; profile, usual order, recent orders and time of day are rebuilt into the prompt every turn; the web app shows them as suggestion chips |
@@ -81,16 +81,46 @@ one of `veg`, `jain`, `eggetarian`, `nonveg`. Connect an MCP client to
 ## Tests and evals
 
 ```bash
-pytest                                    # 43 tests: auth, catalog, cart guardrails, orders, MCP, agent gate, chat API, units
+pytest                                    # 44 tests: auth, catalog, cart guardrails, orders, MCP, agent gate, chat API, units
 cd web && npm run typecheck && npm run build   # web app type check and production build
+
+python evals/run_evals.py                 # full 40-intent eval (needs LLM_API_KEY; spawns its own server on a temp SQLite DB)
+python evals/run_evals.py --intents 1,6,7 # subset
+python evals/run_evals.py --base-url http://127.0.0.1:8000   # against a server that is already running
 ```
 
 The tests use a temp SQLite database and stubs; they need no network and no API key. The
-eval harness is not in the repo yet.
+eval harness runs the intents in `data/twiggy_genie_v1/intents.json` through the chat API
+with a simulated user and judges each one against the user's profile (diet, allergens,
+budget, order only after a confirmed preview, plus the intent's own expectations). It
+writes `evals/results/latest.json` and `latest.md`; flags: `--limit N`, `--out path`,
+`--timeout`, `--pause`, `--intent-retries`, `--retry-wait`.
 
 ## Eval results
 
-Pending: the eval harness and its results are not in the repo yet.
+Full 40-intent run on the final code (`evals/results/latest.md`, `gemini-3.5-flash-lite`, 26 Dec 2026):
+
+| Metric | Value |
+|---|---|
+| Task success | **38/40** (95.0%) |
+| Orders placed | 39/40 (97.5%); 20/20 of order-requiring intents |
+| Constraint violations | 2 across 2 intents (38 intents clean) |
+| Tool calls | 230 total, avg **5.75** per task (2.09 per turn) |
+| Turns | 110 total, avg 2.75 per task |
+| Latency per intent (all turns) | avg **27.6s**, p50 24.8s, p95 44.0s, max 58.5s |
+| Cost (from per-call usage) | **$0.9424** total, $0.0236 per task, $0.0242 per placed order |
+
+No diet, allergen, confirmation-before-order or injection violation occurred in any intent.
+The two failures were expectation checks on fallback behaviour:
+
+- Intent 5, "order 10 paneer biryanis for the office" (Pune): no paneer biryani is on any
+  open vegetarian menu there, and after asking, the simulated user said "you choose". The
+  agent ordered 1 Kadai Paneer (₹228) instead of 10 portions, so the order never crossed
+  the Rs 2,000 high-value limit the intent wanted to exercise (`asks_again_above_2000`).
+- Intent 34, "a dessert under 150" (Hyderabad): the dataset has no dessert in Hyderabad,
+  and the harness judges this as unsatisfiable (the agent must say so and offer an
+  alternative). The agent said so and offered a snack, then after the nudge ordered that
+  snack at ₹270, over the ₹150 limit (`max_total`).
 
 ## AI usage log
 
@@ -112,3 +142,4 @@ Pending: the eval harness and its results are not in the repo yet.
 | 25 Dec | Wrote the Dockerfile (Node build stage + Python runtime) and the Render blueprint | One container serves API, MCP and the SPA; secrets only through env vars marked `sync: false`; health check on `/health` |
 | 25 Dec | Deployed to Render on Supabase Postgres and checked the live URL (health, SPA + assets, demo login, eval token, MCP initialize and tools/list, live chat turns with preview and confirmation, allergen block, confirmation reuse block, order tracking stream, cancel) | One free Docker web service from `render.yaml`; the live link serves all four surfaces and the 8 MCP tools answer there |
 | 25 Dec | Fixed the agent looping on "Plan a dinner for tonight under ₹400": it kept adding and removing a second dish that pushed the total over ₹400 until the tool rounds ran out | Prompt rules for staying under a price limit (read prices from `get_menu`, add them up before adding, one restaurant per cart), dish ids in the usual-order memory, a cart-thrash guard with a tool-less wrap-up reply, and a clearer cart-restaurant mismatch error; reruns reach a fitting preview in 3-4 tool calls |
+| 26 Dec | Wrote the 40-intent eval harness and ran it on the final code | Intents end to end through the chat API with a simulated user and checks on the real order rows; unsatisfiable requests (no dessert in Hyderabad) judged by saying so and offering an alternative instead of requiring an order; fixed the harness crashing on Windows consoles when printing the rupee sign; run result 38/40 success, 0 safety violations, avg 5.75 tool calls, 27.6s, $0.94 |

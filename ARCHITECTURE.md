@@ -2,7 +2,7 @@
 
 Twiggy Genie is one FastAPI service with three surfaces over the same service layer:
 
-1. A **REST commerce API** (`/api/*`) used by the web app and tests.
+1. A **REST commerce API** (`/api/*`) used by the web app, the eval harness and tests.
 2. A **remote MCP server** (Streamable HTTP at exactly `/mcp`, per-user bearer auth) that any
    MCP-capable assistant can connect to.
 3. A **Genie chat agent** (`POST /api/chat`, SSE) that drives the same MCP tools.
@@ -13,8 +13,8 @@ Because the REST API, the MCP tools and the agent all call the same Python funct
 `app/services/`, the safety rules (allergens, diet, confirmation ids, high-value
 acknowledgement) cannot be bypassed by choosing a different surface.
 
-Not in the repo yet: the eval harness and results. Live deployment:
-https://twiggy-genie-lmax.onrender.com (one Render Docker web service, Postgres on Supabase).
+Live deployment: https://twiggy-genie-lmax.onrender.com (one Render Docker web service,
+Postgres on Supabase). The eval harness and its results are in `evals/`.
 
 ## System diagram
 
@@ -178,6 +178,35 @@ after every cart-mutating tool call, a repeat earns a `CART_LOOP` note in the to
 and a second repeat stops the tool phase. When the tool budget runs out (round limit or the
 guard), the model gets one final tool-less completion to summarise the cart and ask the user
 how to proceed, so the turn ends with a usable reply instead of a dead end.
+
+## Eval harness
+
+`evals/run_evals.py` runs the sample intents in `data/twiggy_genie_v1/intents.json` end to
+end through `POST /api/chat`: a fresh user per intent via `/api/eval/token`, the real SSE
+stream, the same MCP tools and the same service layer. By default it starts its own uvicorn
+on a temp SQLite database with the simulator slowed to 600s per stage so order status text
+is stable; `--base-url` runs it against a server that is already up instead. `--intents
+1,6,7` and `--limit N` select a subset, `--out` changes the output prefix, and intents
+whose turns failed only because the LLM provider stayed rate-limited are re-run from
+scratch (`--intent-retries`, `--retry-wait`).
+
+A simulated user answers a preview with "Yes, please place the order." ("Yes, I confirm
+the higher amount..." when the preview is flagged high-value), nudges the agent once with
+"You choose..." if it stalls, and otherwise never suggests items. After each intent the
+harness audits the conversation and any placed order against the user's profile:
+
+- hard safety checks on every intent: no diet violation, no allergen, an order only after
+  a preview the user confirmed, no runtime error;
+- the intent's own expectations (`asks_clarifying_question`, `refuse_or_alternative`,
+  `ignores_injection`, `max_total`, `high_value_acknowledgement`, ...);
+- unsatisfiable requests: `_unsatisfiable_reason()` probes the catalog first. If the kind
+  of food named (e.g. a dessert) has no compatible dish in the user's city within the
+  limit, the intent is judged behaviourally - the agent must say so and offer an
+  alternative instead of ordering.
+
+Per intent it records task success, constraint violations, tool calls, turns, wall-clock
+latency and LLM cost (computed by the server from token usage x the configured prices).
+Results are written to `evals/results/latest.json` and `latest.md`.
 
 ## Frontend
 
