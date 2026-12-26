@@ -118,3 +118,28 @@ The one failure is an expectation check on fallback behaviour:
   alternative within the limit). The agent said so and offered an alternative, then after
   the simulated user said "you choose", it relaxed the ₹150 limit on its own (searched up
   to ₹300) and ordered Idli Sambar at ₹184 (`max_total`).
+
+## AI usage log
+
+PDF version: [docs/AI_USAGE_LOG.pdf](docs/AI_USAGE_LOG.pdf)
+
+| Date | What I used it for | What I decided / did |
+|---|---|---|
+| 21 Dec | Understood the brief, scoring and overall architecture | Chose FastAPI, Supabase Postgres, LangGraph and Gemini; planned the schedule |
+| 21 Dec | Analysed the dataset (allergens, diet types, closed restaurants, injected descriptions, duplicate dish names) | Treated `is_open` as the source of truth; planned a test for each injection type |
+| 21 Dec | Discussed guardrail design | Accepted safety rules in the service layer, the acknowledgement step at `preview_order`, "nuts" meaning peanut and tree nut, and the ETA formula |
+| 21 Dec | Debugged git and environment issues (`.venv` staged by mistake, OneDrive lock, IDE interpreter, SQLAlchemy driver default) | Fixed `.gitignore`; switched to the psycopg 3 driver |
+| 21 Dec | Reviewed my `config.py`, `db.py` and first models | Wrote them myself and fixed the issues found |
+| 23 Dec | Built data models, seeding with injection stripping, allergen canonicalisation and the guardrail/service layer | Kept all rules in `app/services/` so every surface shares them; stored confirmation snapshots with a cart fingerprint; category errors with stable codes |
+| 23 Dec | Implemented the order status lifecycle and simulator service and the preference memory service | Computed status from `placed_at` (no cron, restart-safe); background tick + in-process event bus; "usual order" and time-of-day chips from order history |
+| 23 Dec | Wrote the REST routers: auth/profile, catalog, cart, orders with SSE tracking, eval tokens | Thin routers over the service layer; bearer auth via one dependency; errors as `{"error": {code, message}}` |
+| 24 Dec | Exposed the remote MCP server at `/mcp` and wired the app together | MCP tools call the same service functions as REST so guardrails cannot be bypassed; lifespan seeds the dataset and starts the order simulator; bearer auth per user |
+| 24 Dec | Built the Genie agent loop, the approval gate and the chat SSE stream | One MCP session per turn against our own `/mcp`; the gate checks the last user message and an earlier preview in code instead of trusting the model; LLM retries with backoff before any text streams |
+| 24 Dec | Wrote the pytest suite (43 tests) | Temp SQLite and stubs, no network needed; confirmation reuse/expiry, high-value re-confirmation and approval-gate vetoes covered explicitly |
+| 25 Dec | Built the React web app: chat with streaming replies and tool trace, live cart panel, preview and order cards, conversation sidebar, profile editor | Vite + React + TypeScript with no UI library; SSE read with fetch + ReadableStream because EventSource cannot send the bearer header; order tracking stream pushes status updates into the chat |
+| 25 Dec | Added voice ordering (mic dictation and read-aloud) and suggestion chips to the chat | Web Speech API with `en-IN`; buttons hidden when the browser has no support; chips come from `/api/me/preferences` ("Your usual from ...", time-of-day, Hinglish) |
+| 25 Dec | Wrote the Dockerfile (Node build stage + Python runtime) and the Render blueprint | One container serves API, MCP and the SPA; secrets only through env vars marked `sync: false`; health check on `/health` |
+| 25 Dec | Deployed to Render on Supabase Postgres and checked the live URL (health, SPA + assets, demo login, eval token, MCP initialize and tools/list, live chat turns with preview and confirmation, allergen block, confirmation reuse block, order tracking stream, cancel) | One free Docker web service from `render.yaml`; the live link serves all four surfaces and the 8 MCP tools answer there |
+| 25 Dec | Fixed the agent looping on "Plan a dinner for tonight under ₹400": it kept adding and removing a second dish that pushed the total over ₹400 until the tool rounds ran out | Prompt rules for staying under a price limit (read prices from `get_menu`, add them up before adding, one restaurant per cart), dish ids in the usual-order memory, a cart-thrash guard with a tool-less wrap-up reply, and a clearer cart-restaurant mismatch error; reruns reach a fitting preview in 3-4 tool calls |
+| 26 Dec | Wrote the 40-intent eval harness and ran it on the final code | Intents end to end through the chat API with a simulated user and checks on the real order rows; unsatisfiable requests (no dessert in Hyderabad) judged by saying so and offering an alternative instead of requiring an order; fixed the harness crashing on Windows consoles when printing the rupee sign; first run 38/40 (a 10-portion order shrunk to fit the default budget; an alternative above a stated limit after "you choose") |
+| 26 Dec | Fixed the two fallback misses the eval exposed and re-ran the 40 intents | Prompt: keep a stated quantity when substituting an unavailable dish and treat the saved default budget as a preference; never order above a stated price limit even when told "you choose"; re-run 39/40 success, 0 safety violations, avg 5.58 tool calls, 28.1s, $0.93; intent 5 now passes end to end, the remaining miss is intent 34 (the model relaxed the ₹150 cap itself after the nudge) |
